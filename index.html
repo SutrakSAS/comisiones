@@ -326,6 +326,13 @@ td.center { text-align: center; }
 .sync-dot{width:8px;height:8px;border-radius:50%;background:#7a8c98;display:inline-block;margin-right:5px;}
 .sync-dot.ok{background:#1a7a4a;} .sync-dot.syncing{background:#d4820a;animation:_sp 1s infinite;}
 .sync-dot.err{background:#c0392b;} @keyframes _sp{0%,100%{opacity:1;}50%{opacity:0.3;}}
+.test-banner{background:#fff4d6;border:1px solid #e2b44d;border-left:4px solid var(--warn);color:#6f4b00;padding:9px 14px;border-radius:6px;margin-bottom:18px;font-size:.8rem;font-weight:700;display:flex;align-items:center;justify-content:space-between;gap:12px;}
+.modal.modal-wide{width:900px;}
+.forecast-filters{display:grid;grid-template-columns:repeat(5,minmax(150px,1fr));gap:12px;align-items:end;}
+.projection-summary{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px;}
+.history-item{border-left:3px solid var(--sutrak-teal);padding:8px 12px;margin-bottom:8px;background:var(--surface2);font-size:.78rem;}
+.history-item strong{display:block;margin-bottom:3px;}
+@media(max-width:1000px){.forecast-filters{grid-template-columns:repeat(2,1fr)}.projection-summary{grid-template-columns:repeat(2,1fr)}}
 
 </style>
 </head>
@@ -358,10 +365,17 @@ td.center { text-align: center; }
     </div>
     <div class="nav-section">GESTIÓN</div>
     <div class="nav-item" onclick="navigate('ordenes')">
-      <span class="icon">📋</span> Órdenes de Venta
+      <span class="icon">📋</span> Órdenes y Cartera
     </div>
     <div class="nav-item" onclick="navigate('ingresos')">
       <span class="icon">💳</span> Ingresos / Recaudos
+    </div>
+    <div class="nav-section">PROYECCIONES</div>
+    <div class="nav-item" onclick="navigate('proyeccion_cierres')">
+      <span class="icon">🎯</span> Cierres Comerciales
+    </div>
+    <div class="nav-item" onclick="navigate('proyeccion_gerencial')">
+      <span class="icon">📈</span> Vista Gerencial
     </div>
     <div class="nav-item" onclick="navigate('asesores')">
       <span class="icon">👥</span> Asesores
@@ -379,7 +393,7 @@ td.center { text-align: center; }
     </div>
   </nav>
   <div class="sidebar-footer">
-    <div class="ver">Sutrak S.A.S · v2.0 · 2026</div>
+    <div class="ver">Sutrak S.A.S · v3.0 · 2026</div>
   </div>
 </aside>
 
@@ -387,8 +401,8 @@ td.center { text-align: center; }
 <div id="topbar" style="display:none">
   <div class="topbar-title" id="topbar-title">DASHBOARD</div>
   <div class="topbar-period" id="topbar-period">Cargando...</div>
-  <div style="display:flex;align-items:center;gap:6px"><span class="sync-dot" id="sync-dot"></span><span style="font-size:0.68rem;color:rgba(255,255,255,0.4)" id="sync-status-text">Conectando...</span></div>
-  <div style="display:flex;align-items:center;gap:8px"><span class="_av" id="_av">?</span><span style="font-size:0.75rem;color:rgba(255,255,255,0.6)" id="_nm"></span></div>
+  <div style="display:flex;align-items:center;gap:6px"><span class="sync-dot" id="sync-dot"></span><span style="font-size:0.68rem;color:rgba(255,255,255,0.55)" id="sync-status-text">Sincronizando...</span></div>
+  <div style="display:flex;align-items:center;gap:8px"><span class="_av" id="_av">—</span><span style="font-size:0.75rem;color:rgba(255,255,255,0.6)" id="_nm">Microsoft 365</span></div>
   <button onclick="logout()" style="background:none;border:1px solid rgba(255,255,255,0.2);color:rgba(255,255,255,0.4);padding:3px 10px;border-radius:4px;cursor:pointer;font-size:0.72rem;font-family:var(--lato)">Salir</button>
 </div>
 
@@ -423,6 +437,11 @@ const ASESORES_DEFAULT = [
   {codigo:'A10', nombre:'Martin Angelo Nieto',     tipo:'soporte', activo:true},
 ];
 
+const ASESORES_SOLO_FLUJO = [
+  {codigo:'JCY', nombre:'Juan Carlos Yepes', tipo:'no_comision', activo:true, solo_flujo:true},
+  {codigo:'DAY', nombre:'Diego Alejandro Yepes', tipo:'no_comision', activo:true, solo_flujo:true},
+];
+
 function getPctComision(dcto) {
   const d = parseFloat(dcto)||0;
   let found = TABLA_COMISIONES[0];
@@ -433,7 +452,7 @@ function getPctComision(dcto) {
 const IVA_RATE = 0.19;
 const RETENCION_ESTIMADA_RATE = 0.03;
 
-const EMPTY_DB = {asesores: ASESORES_DEFAULT, ordenes: [], ingresos: [], pagos_comision: [], liquidaciones: [], periodo_actual: new Date().toISOString().slice(0,7)};
+const EMPTY_DB = {asesores: ASESORES_DEFAULT, ordenes: [], ingresos: [], pagos_comision: [], liquidaciones: [], proyecciones_pagos: [], historial_proyecciones: [], oportunidades: [], periodo_actual: new Date().toISOString().slice(0,7)};
 function normalizeDB(db) {
   const base = JSON.parse(JSON.stringify(EMPTY_DB));
   const merged = Object.assign(base, db || {});
@@ -442,6 +461,12 @@ function normalizeDB(db) {
   merged.ingresos = Array.isArray(merged.ingresos) ? merged.ingresos : [];
   merged.pagos_comision = Array.isArray(merged.pagos_comision) ? merged.pagos_comision : [];
   merged.liquidaciones = Array.isArray(merged.liquidaciones) ? merged.liquidaciones : [];
+  merged.proyecciones_pagos = Array.isArray(merged.proyecciones_pagos) ? merged.proyecciones_pagos : [];
+  merged.historial_proyecciones = Array.isArray(merged.historial_proyecciones) ? merged.historial_proyecciones : [];
+  merged.oportunidades = Array.isArray(merged.oportunidades) ? merged.oportunidades : [];
+  ASESORES_SOLO_FLUJO.forEach(function(especial){
+    if(!merged.asesores.some(function(a){return a.codigo===especial.codigo;})) merged.asesores.push(Object.assign({},especial));
+  });
   merged.periodo_actual = merged.periodo_actual || new Date().toISOString().slice(0,7);
   return merged;
 }
@@ -463,6 +488,11 @@ function cloneDB(db) {
 // ═══════════════════════════════════════════════════════
 function getValorAntesIva(orden) {
   return parseFloat(orden?.valor_venta)||0;
+}
+function esOrdenComisionable(orden) {
+  if(!orden || orden.comisionable===false) return false;
+  const asesor=DB.asesores.find(function(a){return a.codigo===orden.codigo_asesor;});
+  return !asesor || asesor.tipo!=='no_comision';
 }
 function getValorConIva(orden) {
   return getValorAntesIva(orden) * (1 + IVA_RATE);
@@ -525,7 +555,7 @@ function calcOrdenStats(orden) {
   const recaudos = getIngresosOrden(orden);
   const total_recaudado = recaudos.reduce((s,i) => s+(parseFloat(i.valor)||0), 0);
   const base_comisionable = getBaseComisionableOrden(orden);
-  const pct_com = getPctComision(orden.pct_dcto);
+  const pct_com = esOrdenComisionable(orden) ? getPctComision(orden.pct_dcto) : 0;
   const comision_generada = money(base_comisionable * pct_com);
   const comision_pagada = getPagosOrdenPeriodo(orden.numero_s);
   return {
@@ -548,13 +578,13 @@ function calcAsesorStats(asesor) {
     // 0.1% of the commissionable base from all direct asesor recaudos.
     const totalDirecto = DB.ingresos.filter(i => {
       const o = DB.ordenes.find(o2 => o2.numero_s === i.numero_s);
-      return o && DB.asesores.find(a => a.codigo===o.codigo_asesor && a.tipo==='directo');
+      return o && esOrdenComisionable(o) && DB.asesores.find(a => a.codigo===o.codigo_asesor && a.tipo==='directo');
     }).reduce((s,i) => s+(parseFloat(i.valor)||0), 0);
-    const baseDirecto = DB.ordenes.filter(o => DB.asesores.find(a => a.codigo===o.codigo_asesor && a.tipo==='directo'))
+    const baseDirecto = DB.ordenes.filter(o => esOrdenComisionable(o) && DB.asesores.find(a => a.codigo===o.codigo_asesor && a.tipo==='directo'))
       .reduce((s,o) => s+getBaseComisionableOrden(o), 0);
     total_recaudado = totalDirecto;
     comision_generada = money(baseDirecto * 0.001);
-  } else {
+  } else if (asesor.tipo!=='no_comision') {
     for (const o of ordenes) {
       const s = calcOrdenStats(o);
       total_recaudado += s.total_recaudado;
@@ -653,7 +683,9 @@ async function replaceCloudDB(label,nextDB) {
 // ═══════════════════════════════════════════════════════
 let currentPage='dashboard';
 const PAGE_TITLES = {
-  dashboard:'DASHBOARD', ordenes:'ÓRDENES DE VENTA', ingresos:'INGRESOS / RECAUDOS',
+  dashboard:'DASHBOARD', ordenes:'ÓRDENES Y CARTERA', ingresos:'INGRESOS / RECAUDOS',
+  proyeccion_cartera:'PROYECCIÓN DE CARTERA', proyeccion_cierres:'PROYECCIÓN DE CIERRES',
+  proyeccion_gerencial:'VISTA GERENCIAL DE INGRESOS',
   asesores:'ASESORES', liquidacion:'LIQUIDACIÓN MENSUAL',
   importar:'IMPORTAR DESDE ODOO', config:'CONFIGURACIÓN'
 };
@@ -670,7 +702,7 @@ function render() {
   const activeId=active&&active.id;
   const selStart=active&&typeof active.selectionStart==='number'?active.selectionStart:null;
   const selEnd=active&&typeof active.selectionEnd==='number'?active.selectionEnd:null;
-  const pages={dashboard,ordenes,ingresos,asesores,liquidacion,importar,config};
+  const pages={dashboard,ordenes,ingresos,proyeccion_cartera,proyeccion_cierres,proyeccion_gerencial,asesores,liquidacion,importar,config};
   document.getElementById('page-content').innerHTML = pages[currentPage]?.()||'';
   document.getElementById('topbar-period').textContent = `Período: ${DB.periodo_actual}`;
   if(activeId){
@@ -827,7 +859,7 @@ function modalNuevaOrden(datos={}) {
   <div class="form-group"><label>N° Orden (S)</label>
     <input id="f-ns" value="${datos.numero_s||''}" placeholder="ej. S05309" ${edit?'readonly':''}></div>
   <div class="form-group"><label>Asesor</label>
-    <select id="f-asesor">${DB.asesores.filter(a=>a.activo).map(a=>`<option value="${a.codigo}" ${datos.codigo_asesor===a.codigo?'selected':''}>${a.nombre} (${a.codigo})</option>`).join('')}</select></div>
+    <select id="f-asesor">${DB.asesores.filter(a=>a.activo||a.solo_flujo).map(a=>`<option value="${a.codigo}" ${datos.codigo_asesor===a.codigo?'selected':''}>${a.nombre} (${a.codigo})${a.tipo==='no_comision'?' — Sin comisión':''}</option>`).join('')}</select></div>
   <div class="form-group" style="grid-column:1/-1"><label>Nombre Proyecto</label>
     <input id="f-proyecto" value="${datos.nombre_proyecto||''}" placeholder="ej. FASALACT - Cámaras Frigoríficas"></div>
   <div class="form-group" style="grid-column:1/-1"><label>Cliente</label>
@@ -854,15 +886,17 @@ async function guardarOrden(edit) {
   const a=document.getElementById('f-asesor').value;
   if(!ns||!p||!v){toast('Completa los campos obligatorios','err');return;}
   const old=DB.ordenes.find(o=>o.numero_s===ns);
+  const asesorSel=DB.asesores.find(a2=>a2.codigo===a);
   const obj={numero_s:ns,nombre_proyecto:p,cliente:document.getElementById('f-cliente').value.trim(),
     codigo_asesor:a,valor_venta:v,pct_dcto:parseFloat(document.getElementById('f-dcto').value),
     facturas:document.getElementById('f-facturas').value.trim(),fecha:document.getElementById('f-fecha').value,
-    tipo_asesor:DB.asesores.find(a2=>a2.codigo===a)?.tipo||'directo',_spId:old?._spId};
+    tipo_asesor:asesorSel?.tipo||'directo',comisionable:old?old.comisionable!==false:asesorSel?.tipo!=='no_comision',
+    proyeccion_inicializada:old?.proyeccion_inicializada||false,origen_oportunidad_id:old?.origen_oportunidad_id||'',_spId:old?._spId};
   if(!edit&&old){toast('Esta S ya existe','err');return;}
   const ok=await runCloudAction(edit?'Actualizando orden...':'Creando orden...', async function(){
     await spSaveOrden(obj,!edit||!obj._spId);
     if(edit){const i=DB.ordenes.findIndex(o=>o.numero_s===ns);if(i>=0)DB.ordenes[i]=obj;}
-    else DB.ordenes.push(obj);
+    else {DB.ordenes.push(obj);inicializarPagosOrden(obj,DB);}
   });
   if(ok){
     closeModal();
@@ -881,6 +915,7 @@ async function eliminarOrden(ns){
     for(const ingreso of ingresos) await spDelIngreso(ingreso);
     DB.ordenes=DB.ordenes.filter(o=>o.numero_s!==ns);
     DB.ingresos=DB.ingresos.filter(i=>i.numero_s!==ns);
+    DB.proyecciones_pagos=DB.proyecciones_pagos.filter(p=>p.numero_s!==ns);
   });
   if(ok){render();toast(`Orden ${ns} eliminada`,'warn');}
 }
@@ -958,7 +993,7 @@ ${filtrados.length===0?`<div class="empty-state"><div class="icon">💳</div><p>
   <th style="text-align:right">Valor Recaudado</th><th style="text-align:right">Comisión Causada</th><th>Referencia</th><th></th></tr></thead>
   <tbody>
   ${filtrados.map(i=>{const o=DB.ordenes.find(o2=>o2.numero_s===i.numero_s);const a=o?DB.asesores.find(a2=>a2.codigo===o.codigo_asesor):null;
-    const pct=o?getPctComision(o.pct_dcto):0;const base=o?getBaseComisionableIngreso(o,i):0;const com=base*pct;
+    const pct=o&&esOrdenComisionable(o)?getPctComision(o.pct_dcto):0;const base=o?getBaseComisionableIngreso(o,i):0;const com=base*pct;
     return`<tr>
       <td style="font-size:0.76rem">${fmtD(i.fecha)}</td>
       <td><span class="chip">${getPeriodoLiquidacion(i.fecha)||'—'}</span></td>
@@ -1344,7 +1379,7 @@ function importar(){
     <input type="file" id="fb" accept=".json" style="display:none" onchange="importarBackup(this.files[0])">
     <button class="btn btn-danger" onclick="resetearDatos()">🗑 Borrar Todo</button>
   </div>
-  <div class="text-muted" style="font-size:0.78rem;margin-top:10px">Los datos se guardan en <strong>SharePoint</strong>. El navegador conserva una copia temporal para acelerar la carga.</div>
+  <div class="text-muted" style="font-size:0.78rem;margin-top:10px">En este HTML provisional los datos se guardan <strong>solamente en este navegador</strong>.</div>
 </div>`;
 }
 
@@ -1540,12 +1575,12 @@ function calcAsesorStatsPer(asesor, per) {
   if (asesor.tipo==='soporte') {
     var td=ing.filter(function(i){
       var o=DB.ordenes.find(function(o2){return o2.numero_s===i.numero_s;});
-      return o&&DB.asesores.find(function(a){return a.codigo===o.codigo_asesor&&a.tipo==='directo';});
+      return o&&esOrdenComisionable(o)&&DB.asesores.find(function(a){return a.codigo===o.codigo_asesor&&a.tipo==='directo';});
     }).reduce(function(s,i){return s+(parseFloat(i.valor)||0);},0);
-    var bd=DB.ordenes.filter(function(o){return DB.asesores.find(function(a){return a.codigo===o.codigo_asesor&&a.tipo==='directo';});})
+    var bd=DB.ordenes.filter(function(o){return esOrdenComisionable(o)&&DB.asesores.find(function(a){return a.codigo===o.codigo_asesor&&a.tipo==='directo';});})
       .reduce(function(s,o){return s+getBaseComisionableOrden(o,function(i){return getPeriodoLiquidacion(i.fecha)===per;});},0);
     tr=td; cg=money(bd*0.001);
-  } else {
+  } else if(asesor.tipo!=='no_comision') {
     for(var i=0;i<ords.length;i++){
       var o=ords[i];
       var r=ing.filter(function(x){return x.numero_s===o.numero_s;}).reduce(function(s,x){return s+(parseFloat(x.valor)||0);},0);
@@ -1565,9 +1600,9 @@ function liquidacion() {
   var ingP=DB.ingresos.filter(function(i){return getPeriodoLiquidacion(i.fecha)===sel;});
   var tRecD=ingP.filter(function(i){
     var o=DB.ordenes.find(function(o2){return o2.numero_s===i.numero_s;});
-    return o&&DB.asesores.find(function(a){return a.codigo===o.codigo_asesor&&a.tipo==='directo';});
+    return o&&esOrdenComisionable(o)&&DB.asesores.find(function(a){return a.codigo===o.codigo_asesor&&a.tipo==='directo';});
   }).reduce(function(s,i){return s+(parseFloat(i.valor)||0);},0);
-  var tBaseD=DB.ordenes.filter(function(o){return DB.asesores.find(function(a){return a.codigo===o.codigo_asesor&&a.tipo==='directo';});})
+  var tBaseD=DB.ordenes.filter(function(o){return esOrdenComisionable(o)&&DB.asesores.find(function(a){return a.codigo===o.codigo_asesor&&a.tipo==='directo';});})
     .reduce(function(s,o){return s+getBaseComisionableOrden(o,function(i){return getPeriodoLiquidacion(i.fecha)===sel;});},0);
   var tG=0,tP=0;
   DB.asesores.filter(function(a){return a.activo;}).forEach(function(a){
@@ -1724,6 +1759,540 @@ async function cerrarLiq() {
     for(var ni=0;ni<nuevos.length;ni++){await spSavePago(nuevos[ni]);DB.pagos_comision.push(nuevos[ni]);}
   });
   if(ok){render();toast('Período '+getPeriodoLabel(sel)+' cerrado');}
+}
+
+// ════ PROYECCIÓN DE CARTERA Y CIERRES ════════════════════════
+function h(v){
+  return String(v==null?'':v).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});
+}
+function usuarioActual(){
+  return (_user&&(_user.name||_user.email))||'Usuario';
+}
+function fechaHora(v){
+  if(!v)return '—';
+  var d=new Date(v);
+  return isNaN(d.getTime())?v:d.toLocaleString('es-CO');
+}
+function asesorDe(codigo){
+  return DB.asesores.find(function(a){return a.codigo===codigo;});
+}
+function nombreAsesor(codigo){
+  var a=asesorDe(codigo);return a?a.nombre:(codigo||'—');
+}
+function pagosProyectadosOrden(ns,soloPendientes){
+  return DB.proyecciones_pagos.filter(function(p){
+    return p.numero_s===ns&&(!soloPendientes||p.estado==='pendiente');
+  }).sort(function(a,b){return (a.fecha_estimada||'9999').localeCompare(b.fecha_estimada||'9999');});
+}
+function totalRecaudadoOrdenBruto(ns){
+  return money(DB.ingresos.filter(function(i){return i.numero_s===ns;}).reduce(function(s,i){return s+(parseFloat(i.valor)||0);},0));
+}
+function totalProyectadoOrdenBruto(ns,excluirId){
+  return money(pagosProyectadosOrden(ns,true).filter(function(p){return p.id!==excluirId;})
+    .reduce(function(s,p){return s+(parseFloat(p.valor_con_iva)||0);},0));
+}
+function saldoDisponibleOrdenBruto(orden,excluirId){
+  return Math.max(0,money(getValorConIva(orden))-totalRecaudadoOrdenBruto(orden.numero_s)-totalProyectadoOrdenBruto(orden.numero_s,excluirId));
+}
+function addHistorialProyeccion(p,tipo,antes,motivo,extra){
+  antes=antes||{};
+  DB.historial_proyecciones.push(Object.assign({
+    id:uid(),proyeccion_id:p.id,numero_s:p.numero_s,tipo:tipo,
+    fecha_evento:new Date().toISOString(),usuario:usuarioActual(),motivo:motivo||'',
+    fecha_anterior:antes.fecha_estimada||'',fecha_nueva:p.fecha_estimada||'',
+    valor_base_anterior:parseFloat(antes.valor_base)||0,valor_base_nuevo:parseFloat(p.valor_base)||0,
+    valor_bruto_anterior:parseFloat(antes.valor_con_iva)||0,valor_bruto_nuevo:parseFloat(p.valor_con_iva)||0
+  },extra||{}));
+}
+function crearCuota(db,orden,base,fecha,origen,numero){
+  base=money(base);
+  var bruto=money(base*(1+IVA_RATE));
+  return {
+    id:uid(),numero_s:orden.numero_s,numero_cuota:numero||1,
+    porcentaje:getValorAntesIva(orden)>0?(base/getValorAntesIva(orden))*100:0,
+    valor_base:base,valor_con_iva:bruto,valor_ingresado:bruto,incluye_iva:true,
+    fecha_estimada:fecha||'',estado:'pendiente',origen:origen||'predeterminada',
+    creado_en:new Date().toISOString(),creado_por:usuarioActual(),actualizado_en:new Date().toISOString()
+  };
+}
+function inicializarPagosOrden(orden,db,anticipo){
+  db=db||DB;
+  if(orden.proyeccion_inicializada)return false;
+  var recaudado=money((db.ingresos||[]).filter(function(i){return i.numero_s===orden.numero_s;})
+    .reduce(function(s,i){return s+(parseFloat(i.valor)||0);},0));
+  var brutoPend=Math.max(0,money(getValorAntesIva(orden)*(1+IVA_RATE))-recaudado);
+  var basePend=brutoPend/(1+IVA_RATE);
+  var bases,fechas=['','',''];
+  if(anticipo&&parseFloat(anticipo.valor_base)>0){
+    var primero=Math.min(basePend,parseFloat(anticipo.valor_base)||0);
+    var resto=Math.max(0,basePend-primero);
+    bases=[primero,resto*.6,resto*.4];
+    fechas[0]=anticipo.fecha||'';
+  }else{
+    bases=[basePend*.5,basePend*.3,basePend*.2];
+  }
+  for(var i=0;i<bases.length;i++){
+    if(bases[i]>1)(db.proyecciones_pagos||[]).push(crearCuota(db,orden,bases[i],fechas[i],anticipo?'cierre_convertido':'predeterminada',i+1));
+  }
+  orden.proyeccion_inicializada=true;
+  return true;
+}
+function inicializarDatosProyeccion(db){
+  var cambio=false;
+  db.proyecciones_pagos=db.proyecciones_pagos||[];
+  db.historial_proyecciones=db.historial_proyecciones||[];
+  db.oportunidades=db.oportunidades||[];
+  (db.ordenes||[]).forEach(function(o){
+    if(o.comisionable==null){
+      var a=(db.asesores||[]).find(function(x){return x.codigo===o.codigo_asesor;});
+      o.comisionable=!(a&&a.tipo==='no_comision');cambio=true;
+    }
+  });
+  return cambio;
+}
+function estadoFechaProyectada(fecha){
+  if(!fecha)return '<span class="badge badge-gray">Sin fecha</span>';
+  var hoy=new Date().toISOString().slice(0,10);
+  if(fecha<hoy)return '<span class="badge badge-danger">Vencida</span>';
+  return '<span class="badge badge-teal">Programada</span>';
+}
+function showWideModal(html){
+  document.getElementById('modal-container').innerHTML='<div class="modal-overlay" onclick="if(event.target===this)closeModal()"><div class="modal modal-wide">'+html+'</div></div>';
+}
+
+function proyeccion_cartera(){
+  var search=(window._searchProyCartera||'').toLowerCase();
+  var asesor=window._filterProyAsesor||'';
+  var ords=DB.ordenes.filter(function(o){
+    var a=asesorDe(o.codigo_asesor);
+    var coincide=!search||(o.numero_s||'').toLowerCase().includes(search)||(o.nombre_proyecto||'').toLowerCase().includes(search)||(o.cliente||'').toLowerCase().includes(search)||(a&&a.nombre.toLowerCase().includes(search));
+    return coincide&&(!asesor||o.codigo_asesor===asesor);
+  });
+  var sinFecha=DB.proyecciones_pagos.filter(function(p){return p.estado==='pendiente'&&!p.fecha_estimada;}).length;
+  return '<div class="page-header flex-between"><div><h2>PROYECCIÓN <span>DE CARTERA</span></h2><p>Programación de pagos por orden de venta</p></div>'
+    +'<div class="flex-row"><select onchange="window._filterProyAsesor=this.value;render()" style="padding:7px 10px;border:1px solid var(--border2);border-radius:5px;background:white"><option value="">Todos los comerciales</option>'
+    +DB.asesores.filter(function(a){return a.activo||a.solo_flujo;}).map(function(a){return '<option value="'+h(a.codigo)+'"'+(asesor===a.codigo?' selected':'')+'>'+h(a.nombre)+'</option>';}).join('')
+    +'</select><input id="search-proy-cartera" class="search-box" placeholder="Buscar orden, cliente o comercial" value="'+h(window._searchProyCartera||'')+'" oninput="window._searchProyCartera=this.value;render()"></div></div>'
+    +(sinFecha?'<div class="alert alert-warn">'+sinFecha+' pago(s) proyectado(s) todavía no tienen fecha estimada y no aparecerán en la vista gerencial.</div>':'')
+    +(ords.length===0?'<div class="empty-state"><div class="icon">📅</div><p>Sin órdenes para mostrar.</p></div>':
+    '<div class="card" style="padding:0"><div class="table-wrap"><table><thead><tr><th>Orden</th><th>Proyecto / Cliente</th><th>Comercial</th><th style="text-align:right">Total con IVA</th><th style="text-align:right">Recaudado</th><th style="text-align:right">Proyectado</th><th style="text-align:right">Sin programar</th><th></th></tr></thead><tbody>'
+    +ords.map(function(o){
+      var rec=totalRecaudadoOrdenBruto(o.numero_s),proy=totalProyectadoOrdenBruto(o.numero_s),total=money(getValorConIva(o)),libre=Math.max(0,total-rec-proy);
+      return '<tr><td><span class="chip">'+h(o.numero_s)+'</span></td><td><strong>'+h(o.nombre_proyecto)+'</strong><div class="text-muted" style="font-size:.72rem">'+h(o.cliente||'—')+'</div></td>'
+        +'<td>'+h(nombreAsesor(o.codigo_asesor))+'</td><td class="num">'+fmt.format(total)+'</td><td class="num text-success">'+fmt.format(rec)+'</td><td class="num" style="color:var(--sutrak-teal)">'+fmt.format(proy)+'</td>'
+        +'<td class="num" style="color:'+(libre>1?'var(--warn)':'var(--success)')+'">'+fmt.format(libre)+'</td><td><button class="btn btn-primary btn-sm" onclick="abrirProyeccionOrden(\''+h(o.numero_s)+'\')">Gestionar</button></td></tr>';
+    }).join('')+'</tbody></table></div></div>');
+}
+
+function abrirProyeccionOrden(ns){
+  var o=DB.ordenes.find(function(x){return x.numero_s===ns;});if(!o)return;
+  var pagos=pagosProyectadosOrden(ns,false),rec=totalRecaudadoOrdenBruto(ns),proy=totalProyectadoOrdenBruto(ns),total=money(getValorConIva(o)),libre=Math.max(0,total-rec-proy);
+  showWideModal('<div class="flex-between"><h3>📅 '+h(ns)+' · PROYECCIÓN DE PAGOS</h3><button class="btn btn-teal btn-sm" onclick="modalPagoProyectado(\''+h(ns)+'\')">+ Agregar pago</button></div>'
+    +'<div class="projection-summary"><div class="liq-asesor"><div class="section-label">Total con IVA</div><strong>'+fmt.format(total)+'</strong></div>'
+    +'<div class="liq-asesor"><div class="section-label">Recaudado real</div><strong class="text-success">'+fmt.format(rec)+'</strong></div>'
+    +'<div class="liq-asesor"><div class="section-label">Proyectado pendiente</div><strong class="text-teal">'+fmt.format(proy)+'</strong></div>'
+    +'<div class="liq-asesor"><div class="section-label">Sin programar</div><strong style="color:var(--warn)">'+fmt.format(libre)+'</strong></div></div>'
+    +(pagos.length?'<div class="table-wrap"><table><thead><tr><th>#</th><th>Fecha estimada</th><th>% proyecto</th><th style="text-align:right">Antes de IVA</th><th style="text-align:right">Equiv. con IVA</th><th>Estado</th><th></th></tr></thead><tbody>'
+      +pagos.map(function(p){
+        var estado=p.estado==='convertido'?'<span class="badge badge-ok">Convertido</span>':p.estado==='pendiente'?estadoFechaProyectada(p.fecha_estimada):'<span class="badge badge-gray">'+h(p.estado)+'</span>';
+        var acciones=p.estado==='pendiente'?'<div class="flex-row" style="gap:4px"><button class="btn btn-ghost btn-sm" title="Editar" onclick="modalPagoProyectado(\''+h(ns)+'\',\''+h(p.id)+'\')">✏️</button><button class="btn btn-success btn-sm" onclick="modalConvertirProyeccion(\''+h(p.id)+'\')">Convertir</button><button class="btn btn-danger btn-sm" title="Eliminar" onclick="eliminarPagoProyectado(\''+h(p.id)+'\')">🗑</button></div>':'';
+        return '<tr><td>'+(p.numero_cuota||'—')+'</td><td>'+fmtD(p.fecha_estimada)+'</td><td class="center">'+(parseFloat(p.porcentaje)||0).toFixed(2)+'%</td><td class="num">'+fmt.format(p.valor_base)+'</td><td class="num">'+fmt.format(p.valor_con_iva)+'</td><td>'+estado+'</td><td>'+acciones+'</td></tr>';
+      }).join('')+'</tbody></table></div>':'<div class="alert alert-warn">Esta orden no tiene pagos proyectados.</div>')
+    +'<div class="modal-footer"><button class="btn btn-ghost" onclick="verHistorialProyeccion(\''+h(ns)+'\')">Ver historial</button><button class="btn btn-primary" onclick="closeModal()">Cerrar</button></div>');
+}
+
+function modalPagoProyectado(ns,id){
+  var o=DB.ordenes.find(function(x){return x.numero_s===ns;});if(!o)return;
+  var p=id?DB.proyecciones_pagos.find(function(x){return x.id===id;}):null;
+  window._proyEdit={ns:ns,id:id||''};
+  var pct=p?(parseFloat(p.porcentaje)||0):0;
+  var incluye=p?p.incluye_iva!==false:true;
+  var valor=p?(incluye?p.valor_con_iva:p.valor_base):0;
+  showModal('<h3>'+(p?'✏️ EDITAR PAGO PROYECTADO':'+ NUEVO PAGO PROYECTADO')+'</h3><div class="alert alert-info">Disponible para programar: <strong>'+fmt.format(saldoDisponibleOrdenBruto(o,id))+'</strong> con IVA.</div>'
+    +'<div class="form-grid"><div class="form-group"><label>Porcentaje del proyecto</label><input id="fp-pct" type="number" min="0" step=".01" value="'+pct.toFixed(2)+'" oninput="syncProyDesdePorcentaje()"></div>'
+    +'<div class="form-group"><label>El valor digitado</label><select id="fp-iva" onchange="syncProyDesdePorcentaje()"><option value="si"'+(incluye?' selected':'')+'>Incluye IVA</option><option value="no"'+(!incluye?' selected':'')+'>No incluye IVA</option></select></div>'
+    +'<div class="form-group"><label>Valor</label><input id="fp-valor" type="number" min="0" step="1" value="'+Math.round(valor)+'" oninput="syncProyDesdeValor()"></div>'
+    +'<div class="form-group"><label>Fecha estimada</label><input id="fp-fecha" type="date" value="'+h(p?p.fecha_estimada:'')+'"></div>'
+    +'<div class="form-group" style="grid-column:1/-1"><label>Motivo / observación'+(p?' (obligatorio)':'')+'</label><input id="fp-motivo" placeholder="Acuerdo con el cliente, cambio solicitado, etc."></div></div>'
+    +'<div class="modal-footer"><button class="btn btn-ghost" onclick="abrirProyeccionOrden(\''+h(ns)+'\')">Cancelar</button><button class="btn btn-primary" onclick="guardarPagoProyectado()">Guardar</button></div>');
+}
+function syncProyDesdePorcentaje(){
+  var ctx=window._proyEdit||{},o=DB.ordenes.find(function(x){return x.numero_s===ctx.ns;});if(!o)return;
+  var pct=parseFloat(document.getElementById('fp-pct').value)||0,base=getValorAntesIva(o)*pct/100;
+  var incluye=document.getElementById('fp-iva').value==='si';
+  document.getElementById('fp-valor').value=Math.round(incluye?base*(1+IVA_RATE):base);
+}
+function syncProyDesdeValor(){
+  var ctx=window._proyEdit||{},o=DB.ordenes.find(function(x){return x.numero_s===ctx.ns;});if(!o)return;
+  var valor=parseFloat(document.getElementById('fp-valor').value)||0,incluye=document.getElementById('fp-iva').value==='si';
+  var base=incluye?valor/(1+IVA_RATE):valor;
+  document.getElementById('fp-pct').value=(getValorAntesIva(o)>0?base/getValorAntesIva(o)*100:0).toFixed(2);
+}
+async function guardarPagoProyectado(){
+  var ctx=window._proyEdit||{},o=DB.ordenes.find(function(x){return x.numero_s===ctx.ns;});if(!o)return;
+  var anterior=ctx.id?DB.proyecciones_pagos.find(function(x){return x.id===ctx.id;}):null;
+  var valor=parseFloat(document.getElementById('fp-valor').value)||0,incluye=document.getElementById('fp-iva').value==='si';
+  var base=money(incluye?valor/(1+IVA_RATE):valor),bruto=money(incluye?valor:valor*(1+IVA_RATE));
+  var fecha=document.getElementById('fp-fecha').value,motivo=document.getElementById('fp-motivo').value.trim();
+  if(base<=0||!fecha){toast('Ingresa un valor y una fecha estimada','err');return;}
+  if(anterior&&!motivo){toast('Indica el motivo de la modificación','err');return;}
+  var usado=totalRecaudadoOrdenBruto(o.numero_s)+totalProyectadoOrdenBruto(o.numero_s,ctx.id);
+  if(usado+bruto>money(getValorConIva(o))+1){toast('El recaudo real y los pagos proyectados superarían el total de la orden con IVA','err');return;}
+  var copia=anterior?Object.assign({},anterior):{};
+  var p=Object.assign({},anterior||{id:uid(),numero_s:o.numero_s,numero_cuota:pagosProyectadosOrden(o.numero_s,false).length+1,estado:'pendiente',origen:'manual',creado_en:new Date().toISOString(),creado_por:usuarioActual()});
+  p.porcentaje=getValorAntesIva(o)>0?base/getValorAntesIva(o)*100:0;p.valor_base=base;p.valor_con_iva=bruto;p.valor_ingresado=money(valor);p.incluye_iva=incluye;p.fecha_estimada=fecha;p.actualizado_en=new Date().toISOString();
+  var ok=await runCloudAction(anterior?'Actualizando proyección...':'Creando proyección...',async function(){
+    if(anterior){var idx=DB.proyecciones_pagos.findIndex(function(x){return x.id===p.id;});if(idx>=0)DB.proyecciones_pagos[idx]=p;}
+    else DB.proyecciones_pagos.push(p);
+    addHistorialProyeccion(p,anterior?'modificacion':'creacion',copia,motivo||'Pago proyectado creado');
+  });
+  if(ok){abrirProyeccionOrden(o.numero_s);toast(anterior?'Proyección actualizada':'Pago proyectado creado');}
+}
+async function eliminarPagoProyectado(id){
+  var p=DB.proyecciones_pagos.find(function(x){return x.id===id;});if(!p)return;
+  var motivo=prompt('Motivo para eliminar este pago proyectado:','Cambio en la negociación');
+  if(motivo===null)return;if(!motivo.trim()){toast('El motivo es obligatorio','err');return;}
+  var copia=Object.assign({},p);
+  var ok=await runCloudAction('Eliminando proyección...',async function(){
+    DB.proyecciones_pagos=DB.proyecciones_pagos.filter(function(x){return x.id!==id;});
+    addHistorialProyeccion(copia,'eliminacion',copia,motivo.trim());
+  });
+  if(ok){abrirProyeccionOrden(p.numero_s);toast('Pago proyectado eliminado','warn');}
+}
+function verHistorialProyeccion(ns){
+  var items=DB.historial_proyecciones.filter(function(x){return x.numero_s===ns;}).sort(function(a,b){return (b.fecha_evento||'').localeCompare(a.fecha_evento||'');});
+  showWideModal('<h3>HISTORIAL · '+h(ns)+'</h3>'+(items.length?items.map(function(x){
+    var cambio='';
+    if(x.fecha_anterior!==x.fecha_nueva)cambio+='Fecha: '+fmtD(x.fecha_anterior)+' → '+fmtD(x.fecha_nueva)+'. ';
+    if(money(x.valor_bruto_anterior)!==money(x.valor_bruto_nuevo))cambio+='Valor con IVA: '+fmt.format(x.valor_bruto_anterior)+' → '+fmt.format(x.valor_bruto_nuevo)+'.';
+    return '<div class="history-item"><strong>'+h((x.tipo||'cambio').toUpperCase())+' · '+h(fechaHora(x.fecha_evento))+'</strong><div>'+h(x.usuario)+' · '+h(x.motivo||'Sin observación')+'</div>'+(cambio?'<div class="text-muted" style="margin-top:3px">'+cambio+'</div>':'')+'</div>';
+  }).join(''):'<div class="empty-state"><p>Sin modificaciones registradas.</p></div>')+'<div class="modal-footer"><button class="btn btn-ghost" onclick="abrirProyeccionOrden(\''+h(ns)+'\')">Volver</button></div>');
+}
+
+function modalConvertirProyeccion(id){
+  var p=DB.proyecciones_pagos.find(function(x){return x.id===id;}),o=p&&DB.ordenes.find(function(x){return x.numero_s===p.numero_s;});if(!p||!o)return;
+  window._proyConvertId=id;
+  showModal('<h3>CONVERTIR EN RECAUDO REAL</h3><div class="alert alert-info">Proyectado: <strong>'+fmt.format(p.valor_con_iva)+'</strong> para el '+fmtD(p.fecha_estimada)+'.</div>'
+    +'<div class="form-grid"><div class="form-group"><label>Fecha real del recaudo</label><input id="fc-fecha" type="date" value="'+new Date().toISOString().slice(0,10)+'"></div>'
+    +'<div class="form-group"><label>Valor realmente recibido</label><input id="fc-valor" type="number" min="0" value="'+Math.round(p.valor_con_iva)+'" oninput="actualizarConversionPreview()"></div>'
+    +'<div class="form-group" style="grid-column:1/-1"><label>Referencia / comprobante</label><input id="fc-ref" placeholder="ANTICIPO / FE / RC"></div>'
+    +'<div class="form-group" style="grid-column:1/-1"><label>Nueva fecha para el saldo (si el recaudo es parcial)</label><input id="fc-saldo-fecha" type="date"></div>'
+    +'<div class="form-group" style="grid-column:1/-1"><label>Observación</label><input id="fc-motivo" placeholder="Pago parcial, pago anticipado, reprogramación..."></div></div>'
+    +'<div id="fc-preview" class="alert alert-warn" style="margin-top:12px"></div><div class="modal-footer"><button class="btn btn-ghost" onclick="abrirProyeccionOrden(\''+h(p.numero_s)+'\')">Cancelar</button><button class="btn btn-success" onclick="convertirProyeccion()">Crear recaudo</button></div>');
+  actualizarConversionPreview();
+}
+function actualizarConversionPreview(){
+  var p=DB.proyecciones_pagos.find(function(x){return x.id===window._proyConvertId;}),el=document.getElementById('fc-preview');if(!p||!el)return;
+  var real=parseFloat(document.getElementById('fc-valor').value)||0,dif=money(p.valor_con_iva-real);
+  el.textContent=dif>1?'Se creará una nueva proyección por el saldo de '+fmt.format(dif)+'.':dif<-1?'El recaudo supera lo proyectado en '+fmt.format(Math.abs(dif))+'.':'El valor coincide con la proyección.';
+}
+async function convertirProyeccion(){
+  var p=DB.proyecciones_pagos.find(function(x){return x.id===window._proyConvertId;}),o=p&&DB.ordenes.find(function(x){return x.numero_s===p.numero_s;});if(!p||!o)return;
+  var real=money(document.getElementById('fc-valor').value),fecha=document.getElementById('fc-fecha').value,saldoFecha=document.getElementById('fc-saldo-fecha').value;
+  var motivo=document.getElementById('fc-motivo').value.trim(),ref=document.getElementById('fc-ref').value.trim();
+  if(real<=0||!fecha){toast('Ingresa el valor y la fecha reales','err');return;}
+  var otros=totalProyectadoOrdenBruto(o.numero_s,p.id),recaudado=totalRecaudadoOrdenBruto(o.numero_s);
+  if(recaudado+otros+real>money(getValorConIva(o))+1){toast('El recaudo y las demás proyecciones superarían el total de la orden con IVA','err');return;}
+  var saldo=Math.max(0,money(p.valor_con_iva)-real);
+  if(saldo>1&&!saldoFecha){toast('Ingresa la nueva fecha estimada para el saldo','err');return;}
+  var antes=Object.assign({},p),ing={id:uid(),numero_s:o.numero_s,fecha:fecha,valor:real,referencia:ref||'Conversión de proyección',notas:motivo,proyeccion_id:p.id};
+  var nueva=null;
+  if(saldo>1){
+    var baseSaldo=saldo/(1+IVA_RATE);
+    nueva=crearCuota(DB,o,baseSaldo,saldoFecha,'saldo_reprogramado',pagosProyectadosOrden(o.numero_s,false).length+1);
+    nueva.valor_con_iva=saldo;nueva.valor_base=money(baseSaldo);nueva.valor_ingresado=saldo;nueva.incluye_iva=true;
+  }
+  var ok=await runCloudAction('Convirtiendo proyección...',async function(){
+    DB.ingresos.push(ing);
+    p.estado='convertido';p.ingreso_id=ing.id;p.fecha_real=fecha;p.valor_real=real;p.actualizado_en=new Date().toISOString();
+    addHistorialProyeccion(p,'conversion_recaudo',antes,motivo||'Convertido en recaudo real',{fecha_real:fecha,valor_real:real,ingreso_id:ing.id});
+    if(nueva){DB.proyecciones_pagos.push(nueva);addHistorialProyeccion(nueva,'saldo_reprogramado',{},motivo||'Saldo creado automáticamente por recaudo parcial');}
+  });
+  if(ok){abrirProyeccionOrden(o.numero_s);toast('Recaudo real creado y vinculado a la proyección');}
+}
+
+// Vista unificada de órdenes y cartera.
+function ordenes(){
+  var search=(window._searchOrdenes||'').toLowerCase();
+  var filtroAsesor=window._filterOrdenAsesor||'';
+  var filtradas=DB.ordenes.filter(function(o){
+    var a=asesorDe(o.codigo_asesor);
+    var coincide=!search||(o.numero_s||'').toLowerCase().includes(search)||(o.nombre_proyecto||'').toLowerCase().includes(search)||(o.cliente||'').toLowerCase().includes(search)||(o.codigo_asesor||'').toLowerCase().includes(search)||(a&&a.nombre.toLowerCase().includes(search));
+    return coincide&&(!filtroAsesor||o.codigo_asesor===filtroAsesor);
+  });
+  var sinPlan=DB.ordenes.filter(function(o){return calcOrdenStats(o).pendiente_recaudo>1&&pagosProyectadosOrden(o.numero_s,false).length===0;}).length;
+  var totalProyectado=DB.proyecciones_pagos.filter(function(p){return p.estado==='pendiente';}).reduce(function(s,p){return s+(parseFloat(p.valor_con_iva)||0);},0);
+  var totalPagado=DB.ingresos.reduce(function(s,i){return s+(parseFloat(i.valor)||0);},0);
+  return '<div class="page-header flex-between"><div><h2>ÓRDENES DE VENTA <span>Y CARTERA</span></h2><p>Recaudos realizados y programación futura por proyecto</p></div>'
+    +'<div class="flex-row"><select onchange="window._filterOrdenAsesor=this.value;render()" style="padding:7px 10px;border:1px solid var(--border2);border-radius:5px;background:white"><option value="">Todos los comerciales</option>'
+    +DB.asesores.filter(function(a){return a.activo||a.solo_flujo;}).map(function(a){return '<option value="'+h(a.codigo)+'"'+(filtroAsesor===a.codigo?' selected':'')+'>'+h(a.nombre)+'</option>';}).join('')
+    +'</select><input id="search-ordenes" class="search-box" placeholder="Buscar orden, proyecto, cliente o comercial" value="'+h(window._searchOrdenes||'')+'" oninput="window._searchOrdenes=this.value;render()">'
+    +'<button class="btn btn-teal" onclick="modalNuevaOrden()">+ Nueva Orden</button></div></div>'
+    +'<div class="stat-grid" style="grid-template-columns:repeat(3,1fr)"><div class="stat-card" style="--accent-color:var(--success)"><div class="stat-label">Recaudos pagados</div><div class="stat-value text-success">'+fmt.format(totalPagado)+'</div><div class="stat-sub">'+DB.ingresos.length+' pagos registrados</div></div>'
+    +'<div class="stat-card" style="--accent-color:var(--sutrak-teal)"><div class="stat-label">Pagos proyectados</div><div class="stat-value text-teal">'+fmt.format(totalProyectado)+'</div><div class="stat-sub">valor equivalente con IVA</div></div>'
+    +'<div class="stat-card" style="--accent-color:'+(sinPlan?'var(--warn)':'var(--success)')+'"><div class="stat-label">Órdenes sin proyección</div><div class="stat-value" style="color:'+(sinPlan?'var(--warn)':'var(--success)')+'">'+sinPlan+'</div><div class="stat-sub">con saldo pendiente</div></div></div>'
+    +(filtradas.length===0?'<div class="empty-state"><div class="icon">📋</div><p>Sin órdenes para mostrar.</p></div>':
+    '<div class="card" style="padding:0"><div class="table-wrap"><table><thead><tr><th>Orden / Proyecto</th><th>Cliente</th><th>Comercial</th><th style="text-align:right">Venta sin IVA</th><th style="text-align:right">Pagado</th><th style="text-align:right">Saldo con IVA</th><th>Próximo pago</th><th>Plan de pagos</th><th style="text-align:right">Comisión gen.</th><th></th></tr></thead><tbody>'
+    +filtradas.map(function(o){
+      var s=calcOrdenStats(o),a=asesorDe(o.codigo_asesor),pagos=pagosProyectadosOrden(o.numero_s,false),pendientes=pagos.filter(function(p){return p.estado==='pendiente';});
+      var proximo=pendientes.filter(function(p){return p.fecha_estimada;}).sort(function(x,y){return x.fecha_estimada.localeCompare(y.fecha_estimada);})[0];
+      var pagados=DB.ingresos.filter(function(i){return i.numero_s===o.numero_s;});
+      var saldo=Math.max(0,money(getValorConIva(o))-totalRecaudadoOrdenBruto(o.numero_s));
+      var requierePlan=s.pendiente_recaudo>1&&!pagos.length;
+      var plan=pagos.length?'<span class="badge badge-ok">'+pagados.length+' pagado(s)</span> <span class="badge badge-teal">'+pendientes.length+' proyectado(s)</span>':requierePlan?'<span class="badge badge-warn">Completar proyección</span>':'<span class="badge badge-ok">Pagado</span>';
+      return '<tr style="'+(requierePlan?'background:var(--warn-light)':'')+'"><td><span class="chip">'+h(o.numero_s)+'</span><div style="font-weight:700;margin-top:5px">'+h(o.nombre_proyecto)+'</div>'+(requierePlan?'<div style="font-size:.7rem;color:var(--warn);font-weight:700;margin-top:4px">Sin plan de pagos</div>':'')+'</td>'
+        +'<td>'+h(o.cliente||'—')+'</td><td>'+h(a?a.nombre:o.codigo_asesor)+(o.comisionable===false?'<div><span class="badge badge-gray">Sin comisión</span></div>':'')+'</td>'
+        +'<td class="num">'+fmt.format(o.valor_venta)+'</td><td class="num text-success">'+fmt.format(s.total_recaudado)+'</td><td class="num" style="color:var(--warn)">'+fmt.format(saldo)+'</td>'
+        +'<td>'+(proximo?'<strong>'+fmtD(proximo.fecha_estimada)+'</strong><div class="text-teal" style="font-size:.75rem">'+fmt.format(proximo.valor_con_iva)+'</div>':'—')+'</td><td>'+plan+'</td>'
+        +'<td class="num" style="color:var(--sutrak-teal)">'+fmt.format(s.comision_generada)+'</td><td><div class="flex-row" style="gap:4px;flex-wrap:wrap">'
+        +'<button class="btn btn-primary btn-sm" onclick="abrirProyeccionOrden(\''+h(o.numero_s)+'\')">Cartera</button><button class="btn btn-ghost btn-sm" title="Detalle" onclick="verDetalleOrden(\''+h(o.numero_s)+'\')">👁</button>'
+        +'<button class="btn btn-ghost btn-sm" title="Editar" onclick="modalEditarOrden(\''+h(o.numero_s)+'\')">✏️</button><button class="btn btn-danger btn-sm" title="Eliminar" onclick="eliminarOrden(\''+h(o.numero_s)+'\')">🗑</button></div></td></tr>';
+    }).join('')+'</tbody></table></div></div>');
+}
+function proyeccion_cartera(){return ordenes();}
+
+async function inicializarPlanOrden(ns){
+  var o=DB.ordenes.find(function(x){return x.numero_s===ns;});if(!o)return;
+  var ok=await runCloudAction('Creando plan 50/30/20...',async function(){
+    o.proyeccion_inicializada=false;
+    inicializarPagosOrden(o,DB);
+    pagosProyectadosOrden(ns,false).forEach(function(p){addHistorialProyeccion(p,'creacion',{},'Plan inicial 50% / 30% / 20%');});
+  });
+  if(ok){abrirProyeccionOrden(ns);toast('Plan creado. Completa las fechas estimadas.');}
+}
+
+function abrirProyeccionOrden(ns){
+  var o=DB.ordenes.find(function(x){return x.numero_s===ns;});if(!o)return;
+  var pagos=pagosProyectadosOrden(ns,false),ingresosOrden=DB.ingresos.filter(function(i){return i.numero_s===ns;}).sort(function(a,b){return (a.fecha||'').localeCompare(b.fecha||'');});
+  var pendientes=pagos.filter(function(p){return p.estado==='pendiente';});
+  var rec=totalRecaudadoOrdenBruto(ns),proy=totalProyectadoOrdenBruto(ns),total=money(getValorConIva(o)),libre=Math.max(0,total-rec-proy),saldoPendiente=calcOrdenStats(o).pendiente_recaudo;
+  var filasPagadas=ingresosOrden.map(function(i){return '<tr><td>'+fmtD(i.fecha)+'</td><td><span class="badge badge-ok">Pagado</span></td><td>'+(i.referencia?h(i.referencia):'Recaudo real')+'</td><td class="num text-success">'+fmt.format(i.valor)+'</td><td class="num">—</td><td></td></tr>';}).join('');
+  var filasProyectadas=pendientes.map(function(p){return '<tr><td>'+fmtD(p.fecha_estimada)+'</td><td>'+estadoFechaProyectada(p.fecha_estimada).replace('Programada','Proyectado')+'</td><td>Cuota '+(p.numero_cuota||'—')+' · '+(parseFloat(p.porcentaje)||0).toFixed(2)+'%</td><td class="num">—</td><td class="num text-teal">'+fmt.format(p.valor_con_iva)+'</td><td><div class="flex-row" style="gap:4px"><button class="btn btn-ghost btn-sm" onclick="modalPagoProyectado(\''+h(ns)+'\',\''+h(p.id)+'\')">✏️</button><button class="btn btn-success btn-sm" onclick="modalConvertirProyeccion(\''+h(p.id)+'\')">Registrar pago</button><button class="btn btn-danger btn-sm" onclick="eliminarPagoProyectado(\''+h(p.id)+'\')">🗑</button></div></td></tr>';}).join('');
+  showWideModal('<div class="flex-between"><h3>📋 '+h(ns)+' · '+h(o.nombre_proyecto)+'</h3><div class="flex-row">'
+    +(pagos.length?'<button class="btn btn-teal btn-sm" onclick="modalPagoProyectado(\''+h(ns)+'\')">+ Agregar cuota</button>':saldoPendiente>1?'<button class="btn btn-teal btn-sm" onclick="inicializarPlanOrden(\''+h(ns)+'\')">Crear plan 50/30/20</button>':'')+'</div></div>'
+    +(!pagos.length&&saldoPendiente>1?'<div class="alert alert-warn"><strong>Esta orden tiene saldo pendiente y no tiene proyección de pagos.</strong> Crea el plan inicial y completa las fechas acordadas con el cliente.</div>':'')
+    +'<div class="projection-summary"><div class="liq-asesor"><div class="section-label">Total con IVA</div><strong>'+fmt.format(total)+'</strong></div><div class="liq-asesor"><div class="section-label">Pagado</div><strong class="text-success">'+fmt.format(rec)+'</strong></div><div class="liq-asesor"><div class="section-label">Proyectado</div><strong class="text-teal">'+fmt.format(proy)+'</strong></div><div class="liq-asesor"><div class="section-label">Sin programar</div><strong style="color:var(--warn)">'+fmt.format(libre)+'</strong></div></div>'
+    +((filasPagadas||filasProyectadas)?'<div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Estado</th><th>Detalle</th><th style="text-align:right">Pagado</th><th style="text-align:right">Proyectado</th><th></th></tr></thead><tbody>'+filasPagadas+filasProyectadas+'</tbody></table></div>':'<div class="empty-state"><p>No hay pagos ni proyecciones registradas.</p></div>')
+    +'<div class="modal-footer"><button class="btn btn-ghost" onclick="verHistorialProyeccion(\''+h(ns)+'\')">Historial</button><button class="btn btn-success" onclick="modalNuevoIngreso(\''+h(ns)+'\')">+ Registrar recaudo</button><button class="btn btn-primary" onclick="closeModal()">Cerrar</button></div>');
+}
+
+function modalNuevoIngreso(ns_ini){
+  var ns=ns_ini||_preselS||'';_preselS='';
+  showModal('<h3>💳 REGISTRAR RECAUDO</h3><div class="form-grid"><div class="form-group" style="grid-column:1/-1"><label>Orden</label><select id="f-ins" onchange="actualizarProyeccionesRecaudo()"><option value="">— Seleccionar —</option>'
+    +DB.ordenes.map(function(o){return '<option value="'+h(o.numero_s)+'"'+(o.numero_s===ns?' selected':'')+'>'+h(o.numero_s)+' · '+h(o.nombre_proyecto)+'</option>';}).join('')+'</select></div>'
+    +'<div id="f-iproy-wrap" style="grid-column:1/-1"></div><div class="form-group"><label>Fecha real del recaudo</label><input id="f-ifecha" type="date" value="'+new Date().toISOString().slice(0,10)+'"></div>'
+    +'<div class="form-group"><label>Valor recaudado</label><input id="f-ivalor" type="number" min="0" placeholder="0"></div><div class="form-group"><label>Referencia / comprobante</label><input id="f-iref" placeholder="ANTICIPO / FE / RC"></div>'
+    +'<div class="form-group"><label>Nueva fecha del saldo parcial</label><input id="f-isaldo-fecha" type="date"></div><div class="form-group" style="grid-column:1/-1"><label>Notas</label><input id="f-inotas" placeholder="Observaciones..."></div></div>'
+    +'<div class="modal-footer"><button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick="guardarIngreso()">Registrar</button></div>');
+  setTimeout(actualizarProyeccionesRecaudo,0);
+}
+function actualizarProyeccionesRecaudo(){
+  var ns=document.getElementById('f-ins')?document.getElementById('f-ins').value:'',wrap=document.getElementById('f-iproy-wrap');if(!wrap)return;
+  var pendientes=pagosProyectadosOrden(ns,true);
+  if(!ns){wrap.innerHTML='';return;}
+  if(!pendientes.length){wrap.innerHTML='<div class="alert alert-warn" style="margin:0">La orden no tiene cuotas proyectadas pendientes. El recaudo se registrará directamente.</div>';return;}
+  wrap.innerHTML='<div class="form-group"><label>Cuota proyectada que se convierte en recaudo</label><select id="f-iproy" onchange="seleccionarProyeccionRecaudo()">'+pendientes.map(function(p){return '<option value="'+h(p.id)+'">'+fmtD(p.fecha_estimada)+' · '+fmt.format(p.valor_con_iva)+' · Cuota '+(p.numero_cuota||'—')+'</option>';}).join('')+'</select></div><div class="alert alert-info" style="margin:8px 0 0">Este recaudo marcará la cuota seleccionada como pagada. Si el valor es menor, se creará el saldo proyectado.</div>';
+  seleccionarProyeccionRecaudo();
+}
+function seleccionarProyeccionRecaudo(){
+  var sel=document.getElementById('f-iproy'),input=document.getElementById('f-ivalor');if(!sel||!input)return;
+  var p=DB.proyecciones_pagos.find(function(x){return x.id===sel.value;});if(p)input.value=Math.round(p.valor_con_iva);
+}
+async function guardarIngreso(){
+  var ns=document.getElementById('f-ins').value.trim().toUpperCase(),v=money(document.getElementById('f-ivalor').value),f=document.getElementById('f-ifecha').value||new Date().toISOString().slice(0,10);
+  if(!ns||v<=0){toast('Selecciona una orden e ingresa el valor','err');return;}
+  var o=DB.ordenes.find(function(x){return x.numero_s===ns;});if(!o){toast('Orden no encontrada','err');return;}
+  var pendientes=pagosProyectadosOrden(ns,true),sel=document.getElementById('f-iproy'),p=sel?DB.proyecciones_pagos.find(function(x){return x.id===sel.value;}):null;
+  if(pendientes.length&&!p){toast('Selecciona la cuota proyectada que corresponde al recaudo','err');return;}
+  var saldoFecha=document.getElementById('f-isaldo-fecha').value,notas=document.getElementById('f-inotas').value.trim();
+  if(p){
+    var otros=totalProyectadoOrdenBruto(ns,p.id);
+    if(totalRecaudadoOrdenBruto(ns)+otros+v>money(getValorConIva(o))+1){toast('El recaudo y las demás proyecciones superarían el total de la orden con IVA','err');return;}
+    if(v<p.valor_con_iva-1&&!saldoFecha){toast('Ingresa la nueva fecha estimada para el saldo parcial','err');return;}
+  }else if(totalRecaudadoOrdenBruto(ns)+v>money(getValorConIva(o))+1){toast('El recaudo supera el saldo disponible de la orden','err');return;}
+  var obj={id:uid(),numero_s:ns,fecha:f,valor:v,referencia:document.getElementById('f-iref').value.trim(),notas:notas,proyeccion_id:p?p.id:''};
+  var per=getPeriodoLiquidacion(f),nueva=null,antes=p?Object.assign({},p):null;
+  if(p&&v<p.valor_con_iva-1){
+    var saldo=money(p.valor_con_iva-v),baseSaldo=saldo/(1+IVA_RATE);
+    nueva=crearCuota(DB,o,baseSaldo,saldoFecha,'saldo_reprogramado',pagosProyectadosOrden(ns,false).length+1);
+    nueva.valor_con_iva=saldo;nueva.valor_base=money(baseSaldo);nueva.valor_ingresado=saldo;nueva.incluye_iva=true;nueva.origen_proyeccion_id=p.id;
+  }
+  var ok=await runCloudAction('Guardando recaudo...',async function(){
+    DB.ingresos.push(obj);
+    if(p){p.estado='convertido';p.ingreso_id=obj.id;p.fecha_real=f;p.valor_real=v;p.actualizado_en=new Date().toISOString();addHistorialProyeccion(p,'conversion_recaudo',antes,notas||'Recaudo registrado desde el módulo de ingresos',{fecha_real:f,valor_real:v,ingreso_id:obj.id});}
+    if(nueva){DB.proyecciones_pagos.push(nueva);addHistorialProyeccion(nueva,'saldo_reprogramado',{},notas||'Saldo automático por recaudo parcial');}
+  });
+  if(ok){closeModal();window._searchOrdenes=ns;window._liqPer=per||window._liqPer;navigate('ordenes');toast('Recaudo '+fmt.format(v)+' registrado y conciliado con la proyección');}
+}
+
+async function parseCSVIngresos(text){
+  var lines=text.trim().split('\n');if(lines.length<2){toast('Archivo vacío','err');return;}
+  var hdrs=lines[0].split(/[,;]/).map(function(x){return x.trim().toLowerCase().replace(/\s+/g,'_').replace(/['"]/g,'');});
+  var rows=[],errors=0,reservados=new Set();
+  for(var li=1;li<lines.length;li++){
+    var cols=splitCSV(lines[li]),row={};hdrs.forEach(function(k,j){row[k]=(cols[j]||'').replace(/['"]/g,'').trim();});
+    var ns=(row.numero_s||row.s||row.orden||'').toUpperCase(),valor=parseFloat((row.valor||row.value||'0').replace(/[,$ ]/g,'')),orden=DB.ordenes.find(function(o){return o.numero_s===ns;});
+    if(!orden||!valor){errors++;continue;}
+    var pendientes=pagosProyectadosOrden(ns,true).filter(function(p){return !reservados.has(p.id);});
+    var proy=pendientes.find(function(p){return Math.abs((parseFloat(p.valor_con_iva)||0)-valor)<=1;});
+    if(pendientes.length&&!proy){errors++;continue;}
+    if(proy)reservados.add(proy.id);
+    rows.push({ingreso:{id:uid(),numero_s:ns,fecha:parseFecha(row.fecha||row.date||''),valor:valor,referencia:row.referencia||row.ref||row.name||'Importado desde CSV',notas:'Importado y conciliado con proyección',proyeccion_id:proy?proy.id:''},proyeccion:proy});
+  }
+  if(!rows.length){toast('No se importaron recaudos. Los valores con proyección deben coincidir con una cuota; registra manualmente los pagos parciales.','err');return;}
+  var ok=await runCloudAction('Importando y conciliando recaudos...',async function(){
+    rows.forEach(function(r){
+      DB.ingresos.push(r.ingreso);
+      if(r.proyeccion){var antes=Object.assign({},r.proyeccion);r.proyeccion.estado='convertido';r.proyeccion.ingreso_id=r.ingreso.id;r.proyeccion.fecha_real=r.ingreso.fecha;r.proyeccion.valor_real=r.ingreso.valor;r.proyeccion.actualizado_en=new Date().toISOString();addHistorialProyeccion(r.proyeccion,'conversion_recaudo',antes,'Recaudo importado desde CSV',{fecha_real:r.ingreso.fecha,valor_real:r.ingreso.valor,ingreso_id:r.ingreso.id});}
+    });
+  });
+  if(ok){render();toast(rows.length+' recaudo(s) importados y conciliados'+(errors?' · '+errors+' requieren revisión manual':''),errors?'warn':'ok');}
+}
+
+function asesoresParaFlujo(){
+  return DB.asesores.filter(function(a){return a.activo||a.solo_flujo;});
+}
+function badgeProbabilidad(p){
+  var n=parseFloat(p)||0,cl=n>=90?'badge-ok':n>=60?'badge-warn':'badge-gray';
+  return '<span class="badge '+cl+'">'+n.toFixed(0)+'%</span>';
+}
+function proyeccion_cierres(){
+  var estado=window._oppEstado||'activo',asesor=window._oppAsesor||'';
+  var rows=DB.oportunidades.filter(function(o){return (!estado||o.estado===estado)&&(!asesor||o.codigo_asesor===asesor);})
+    .sort(function(a,b){return (a.fecha_anticipo||'9999').localeCompare(b.fecha_anticipo||'9999');});
+  var total90=DB.oportunidades.filter(function(o){return o.estado==='activo'&&(parseFloat(o.probabilidad)||0)>=90;})
+    .reduce(function(s,o){return s+(parseFloat(o.anticipo_base)||0);},0);
+  return '<div class="page-header flex-between"><div><h2>PROYECCIÓN <span>DE CIERRES</span></h2><p>Negocios potenciales y anticipos esperados</p></div><button class="btn btn-teal" onclick="modalOportunidad()">+ Nuevo proyecto</button></div>'
+    +'<div class="stat-grid"><div class="stat-card" style="--accent-color:var(--sutrak-dark)"><div class="stat-label">Proyectos activos</div><div class="stat-value">'+DB.oportunidades.filter(function(o){return o.estado==='activo';}).length+'</div></div>'
+    +'<div class="stat-card" style="--accent-color:var(--success)"><div class="stat-label">Anticipos con prob. ≥ 90%</div><div class="stat-value text-success">'+fmt.format(total90)+'</div><div class="stat-sub">valor antes de IVA</div></div>'
+    +'<div class="stat-card" style="--accent-color:var(--warn)"><div class="stat-label">Convertidos en orden</div><div class="stat-value">'+DB.oportunidades.filter(function(o){return o.estado==='convertido';}).length+'</div></div>'
+    +'<div class="stat-card" style="--accent-color:var(--muted)"><div class="stat-label">Perdidos</div><div class="stat-value">'+DB.oportunidades.filter(function(o){return o.estado==='perdido';}).length+'</div></div></div>'
+    +'<div class="card"><div class="forecast-filters" style="grid-template-columns:repeat(2,minmax(180px,240px))"><div class="form-group"><label>Estado</label><select onchange="window._oppEstado=this.value;render()"><option value="">Todos</option><option value="activo"'+(estado==='activo'?' selected':'')+'>Activos</option><option value="convertido"'+(estado==='convertido'?' selected':'')+'>Convertidos</option><option value="perdido"'+(estado==='perdido'?' selected':'')+'>Perdidos</option></select></div>'
+    +'<div class="form-group"><label>Comercial</label><select onchange="window._oppAsesor=this.value;render()"><option value="">Todos</option>'+asesoresParaFlujo().map(function(a){return '<option value="'+h(a.codigo)+'"'+(asesor===a.codigo?' selected':'')+'>'+h(a.nombre)+'</option>';}).join('')+'</select></div></div></div>'
+    +(rows.length===0?'<div class="empty-state"><div class="icon">🎯</div><p>No hay proyectos en este estado.</p></div>':
+    '<div class="card" style="padding:0"><div class="table-wrap"><table><thead><tr><th>Proyecto / Cliente</th><th>Comercial</th><th style="text-align:right">Valor sin IVA</th><th>Probabilidad</th><th>Cierre estimado</th><th>Fecha anticipo</th><th style="text-align:right">Anticipo sin IVA</th><th>Estado</th><th></th></tr></thead><tbody>'
+    +rows.map(function(o){
+      var acciones=o.estado==='activo'?'<div class="flex-row" style="gap:4px"><button class="btn btn-ghost btn-sm" onclick="modalOportunidad(\''+h(o.id)+'\')">Editar</button><button class="btn btn-success btn-sm" onclick="modalConvertirOportunidad(\''+h(o.id)+'\')">Convertir</button><button class="btn btn-danger btn-sm" onclick="marcarOportunidadPerdida(\''+h(o.id)+'\')">Perdido</button></div>':'';
+      return '<tr><td><strong>'+h(o.nombre_proyecto)+'</strong><div class="text-muted" style="font-size:.72rem">'+h(o.cliente)+'</div></td><td>'+h(nombreAsesor(o.codigo_asesor))+'</td><td class="num">'+fmt.format(o.valor_base)+'</td><td class="center">'+badgeProbabilidad(o.probabilidad)+'</td>'
+        +'<td>'+fmtD(o.fecha_cierre)+'</td><td>'+fmtD(o.fecha_anticipo)+'</td><td class="num text-success">'+fmt.format(o.anticipo_base)+'</td><td><span class="badge '+(o.estado==='activo'?'badge-teal':o.estado==='convertido'?'badge-ok':'badge-gray')+'">'+h(o.estado)+'</span>'+(o.orden_numero_s?'<div style="margin-top:4px"><span class="chip">'+h(o.orden_numero_s)+'</span></div>':'')+'</td><td>'+acciones+'</td></tr>';
+    }).join('')+'</tbody></table></div></div>');
+}
+function modalOportunidad(id){
+  var o=id?DB.oportunidades.find(function(x){return x.id===id;}):null;
+  showWideModal('<h3>'+(o?'EDITAR PROYECTO COMERCIAL':'NUEVO PROYECTO COMERCIAL')+'</h3><div class="form-grid">'
+    +'<div class="form-group" style="grid-column:1/-1"><label>Nombre del proyecto</label><input id="fo-proyecto" value="'+h(o?o.nombre_proyecto:'')+'" placeholder="Nombre que tendrá la orden"></div>'
+    +'<div class="form-group" style="grid-column:1/-1"><label>Cliente</label><input id="fo-cliente" value="'+h(o?o.cliente:'')+'" placeholder="Razón social"></div>'
+    +'<div class="form-group"><label>Comercial</label><select id="fo-asesor">'+asesoresParaFlujo().map(function(a){return '<option value="'+h(a.codigo)+'"'+(o&&o.codigo_asesor===a.codigo?' selected':'')+'>'+h(a.nombre)+(a.tipo==='no_comision'?' · Sin comisión':'')+'</option>';}).join('')+'</select></div>'
+    +'<div class="form-group"><label>Valor del proyecto antes de IVA</label><input id="fo-valor" type="number" min="0" value="'+(o?Math.round(o.valor_base):'')+'"></div>'
+    +'<div class="form-group"><label>Probabilidad de cierre</label><input id="fo-prob" type="number" min="0" max="100" value="'+(o?o.probabilidad:90)+'"></div>'
+    +'<div class="form-group"><label>Fecha estimada de cierre</label><input id="fo-cierre" type="date" value="'+h(o?o.fecha_cierre:'')+'"></div>'
+    +'<div class="form-group"><label>Anticipo proyectado antes de IVA</label><input id="fo-anticipo" type="number" min="0" value="'+(o?Math.round(o.anticipo_base):'')+'"></div>'
+    +'<div class="form-group"><label>Fecha estimada del anticipo</label><input id="fo-fecha-anticipo" type="date" value="'+h(o?o.fecha_anticipo:'')+'"></div>'
+    +'<div class="form-group" style="grid-column:1/-1"><label>Observaciones</label><input id="fo-notas" value="'+h(o?o.notas:'')+'" placeholder="Condiciones, próximos pasos o cambios del comité"></div></div>'
+    +'<div class="modal-footer"><button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick="guardarOportunidad(\''+h(id||'')+'\')">Guardar</button></div>');
+}
+async function guardarOportunidad(id){
+  var old=id?DB.oportunidades.find(function(x){return x.id===id;}):null;
+  var cliente=document.getElementById('fo-cliente').value.trim(),proyecto=document.getElementById('fo-proyecto').value.trim();
+  var valor=money(document.getElementById('fo-valor').value),anticipo=money(document.getElementById('fo-anticipo').value);
+  var prob=parseFloat(document.getElementById('fo-prob').value),fechaAnt=document.getElementById('fo-fecha-anticipo').value;
+  if(!cliente||!proyecto||valor<=0||anticipo<=0||!fechaAnt){toast('Completa cliente, proyecto, valor y datos del anticipo','err');return;}
+  if(prob<0||prob>100||isNaN(prob)){toast('La probabilidad debe estar entre 0% y 100%','err');return;}
+  if(anticipo>valor){toast('El anticipo antes de IVA no puede superar el valor del proyecto','err');return;}
+  var obj=Object.assign({},old||{id:uid(),estado:'activo',creado_en:new Date().toISOString(),creado_por:usuarioActual()});
+  obj.nombre_proyecto=proyecto;obj.cliente=cliente;obj.codigo_asesor=document.getElementById('fo-asesor').value;
+  obj.valor_base=valor;obj.probabilidad=prob;obj.fecha_cierre=document.getElementById('fo-cierre').value;
+  obj.anticipo_base=anticipo;obj.fecha_anticipo=fechaAnt;obj.notas=document.getElementById('fo-notas').value.trim();
+  obj.actualizado_en=new Date().toISOString();obj.actualizado_por=usuarioActual();
+  var ok=await runCloudAction(old?'Actualizando proyecto...':'Creando proyecto...',async function(){
+    if(old){var idx=DB.oportunidades.findIndex(function(x){return x.id===obj.id;});if(idx>=0)DB.oportunidades[idx]=obj;}
+    else DB.oportunidades.push(obj);
+  });
+  if(ok){closeModal();render();toast(old?'Proyecto actualizado':'Proyecto comercial creado');}
+}
+async function marcarOportunidadPerdida(id){
+  var o=DB.oportunidades.find(function(x){return x.id===id;});if(!o)return;
+  var motivo=prompt('Motivo por el que se perdió el proyecto:','');
+  if(motivo===null)return;
+  var ok=await runCloudAction('Archivando proyecto...',async function(){o.estado='perdido';o.motivo_perdida=motivo.trim();o.actualizado_en=new Date().toISOString();o.actualizado_por=usuarioActual();});
+  if(ok){render();toast('Proyecto retirado de la proyección','warn');}
+}
+function modalConvertirOportunidad(id){
+  var o=DB.oportunidades.find(function(x){return x.id===id;});if(!o)return;
+  var a=asesorDe(o.codigo_asesor),sinCom=a&&a.tipo==='no_comision';
+  showWideModal('<h3>CONVERTIR PROYECTO EN ORDEN</h3><div class="alert '+(sinCom?'alert-warn':'alert-info')+'">Los datos comerciales se copiarán sin cambios. '+(sinCom?'Esta venta quedará marcada como no comisionable y no generará comisión para Martín Nieto.':'La liquidación conservará las reglas actuales de comisión.')+'</div>'
+    +'<div class="projection-summary"><div class="liq-asesor"><div class="section-label">Cliente</div><strong>'+h(o.cliente)+'</strong></div><div class="liq-asesor"><div class="section-label">Proyecto</div><strong>'+h(o.nombre_proyecto)+'</strong></div><div class="liq-asesor"><div class="section-label">Valor sin IVA</div><strong>'+fmt.format(o.valor_base)+'</strong></div><div class="liq-asesor"><div class="section-label">Comercial</div><strong>'+h(nombreAsesor(o.codigo_asesor))+'</strong></div></div>'
+    +'<div class="form-grid"><div class="form-group"><label>Número de orden (S)</label><input id="foc-ns" placeholder="S00000"></div>'
+    +'<div class="form-group"><label>Fecha de la orden</label><input id="foc-fecha" type="date" value="'+new Date().toISOString().slice(0,10)+'"></div>'
+    +'<div class="form-group"><label>% Descuento → % Comisión</label><select id="foc-dcto"'+(sinCom?' disabled':'')+'>'+TABLA_COMISIONES.map(function(t){return '<option value="'+t.dcto+'">'+fmtP(t.dcto)+' → '+fmtP(t.pct)+'</option>';}).join('')+'</select></div>'
+    +'<div class="form-group"><label>Facturas (opcional)</label><input id="foc-facturas" placeholder="FE..."></div></div>'
+    +'<div class="modal-footer"><button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-success" onclick="convertirOportunidad(\''+h(id)+'\')">Crear orden</button></div>');
+}
+async function convertirOportunidad(id){
+  var op=DB.oportunidades.find(function(x){return x.id===id;});if(!op)return;
+  var ns=document.getElementById('foc-ns').value.trim().toUpperCase();
+  if(!ns){toast('Ingresa el número de la orden','err');return;}
+  if(DB.ordenes.some(function(o){return o.numero_s===ns;})){toast('Ese número de orden ya existe','err');return;}
+  var a=asesorDe(op.codigo_asesor),sinCom=a&&a.tipo==='no_comision';
+  var orden={numero_s:ns,nombre_proyecto:op.nombre_proyecto,cliente:op.cliente,codigo_asesor:op.codigo_asesor,
+    valor_venta:op.valor_base,pct_dcto:sinCom?0:parseFloat(document.getElementById('foc-dcto').value),
+    facturas:document.getElementById('foc-facturas').value.trim(),fecha:document.getElementById('foc-fecha').value,
+    tipo_asesor:sinCom?'no_comision':(a?a.tipo:'directo'),comisionable:!sinCom,origen_oportunidad_id:op.id};
+  var ok=await runCloudAction('Convirtiendo proyecto...',async function(){
+    DB.ordenes.push(orden);
+    inicializarPagosOrden(orden,DB,{valor_base:op.anticipo_base,fecha:op.fecha_anticipo});
+    pagosProyectadosOrden(ns,false).forEach(function(p){addHistorialProyeccion(p,'creacion_desde_cierre',{},'Creada al convertir el proyecto comercial en orden');});
+    op.estado='convertido';op.orden_numero_s=ns;op.convertido_en=new Date().toISOString();op.convertido_por=usuarioActual();
+  });
+  if(ok){closeModal();window._searchOrdenes=ns;navigate('ordenes');toast('Proyecto convertido en la orden '+ns);}
+}
+
+function inicioMesActual(){
+  var d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-01';
+}
+function finMesActual(){
+  var d=new Date(),f=new Date(d.getFullYear(),d.getMonth()+1,0);return f.getFullYear()+'-'+String(f.getMonth()+1).padStart(2,'0')+'-'+String(f.getDate()).padStart(2,'0');
+}
+function filasProyeccionGerencial(){
+  var filas=[];
+  DB.proyecciones_pagos.filter(function(p){return p.estado==='pendiente'&&p.fecha_estimada;}).forEach(function(p){
+    var o=DB.ordenes.find(function(x){return x.numero_s===p.numero_s;});if(!o)return;
+    filas.push({tipo:'cartera',fecha:p.fecha_estimada,cliente:o.cliente,proyecto:o.nombre_proyecto,referencia:o.numero_s,codigo_asesor:o.codigo_asesor,valor_base:p.valor_base,valor_bruto:p.valor_con_iva,probabilidad:100});
+  });
+  DB.oportunidades.filter(function(o){return o.estado==='activo'&&(parseFloat(o.probabilidad)||0)>=90&&o.fecha_anticipo;}).forEach(function(o){
+    filas.push({tipo:'cierre',fecha:o.fecha_anticipo,cliente:o.cliente,proyecto:o.nombre_proyecto,referencia:'Cierre potencial',codigo_asesor:o.codigo_asesor,valor_base:o.anticipo_base,valor_bruto:money(o.anticipo_base*(1+IVA_RATE)),probabilidad:o.probabilidad});
+  });
+  return filas;
+}
+function proyeccion_gerencial(){
+  var desde=window._flujoDesde||inicioMesActual(),hasta=window._flujoHasta||finMesActual(),asesor=window._flujoAsesor||'',tipo=window._flujoTipo||'',buscar=(window._flujoBuscar||'').toLowerCase();
+  var filas=filasProyeccionGerencial().filter(function(f){
+    return (!desde||f.fecha>=desde)&&(!hasta||f.fecha<=hasta)&&(!asesor||f.codigo_asesor===asesor)&&(!tipo||f.tipo===tipo)
+      &&(!buscar||(f.cliente||'').toLowerCase().includes(buscar)||(f.proyecto||'').toLowerCase().includes(buscar)||(f.referencia||'').toLowerCase().includes(buscar));
+  }).sort(function(a,b){return a.fecha.localeCompare(b.fecha);});
+  var cartera=filas.filter(function(f){return f.tipo==='cartera';}).reduce(function(s,f){return s+f.valor_base;},0);
+  var cierres=filas.filter(function(f){return f.tipo==='cierre';}).reduce(function(s,f){return s+f.valor_base;},0);
+  var sinFecha=DB.proyecciones_pagos.filter(function(p){return p.estado==='pendiente'&&!p.fecha_estimada;}).length;
+  return '<div class="page-header flex-between"><div><h2>PROYECCIÓN <span>GERENCIAL DE INGRESOS</span></h2><p>Valores estimados antes de IVA, sin retenciones</p></div><button class="btn btn-ghost" onclick="exportarProyeccionGerencial()">↓ Exportar CSV</button></div>'
+    +'<div class="card"><div class="forecast-filters"><div class="form-group"><label>Desde</label><input type="date" value="'+h(desde)+'" onchange="window._flujoDesde=this.value;render()"></div><div class="form-group"><label>Hasta</label><input type="date" value="'+h(hasta)+'" onchange="window._flujoHasta=this.value;render()"></div>'
+    +'<div class="form-group"><label>Comercial</label><select onchange="window._flujoAsesor=this.value;render()"><option value="">Todos</option>'+asesoresParaFlujo().map(function(a){return '<option value="'+h(a.codigo)+'"'+(asesor===a.codigo?' selected':'')+'>'+h(a.nombre)+'</option>';}).join('')+'</select></div>'
+    +'<div class="form-group"><label>Tipo de ingreso</label><select onchange="window._flujoTipo=this.value;render()"><option value="">Todos</option><option value="cartera"'+(tipo==='cartera'?' selected':'')+'>Cartera de órdenes</option><option value="cierre"'+(tipo==='cierre'?' selected':'')+'>Anticipos de cierres</option></select></div>'
+    +'<div class="form-group"><label>Buscar</label><input id="flujo-buscar" value="'+h(window._flujoBuscar||'')+'" placeholder="Cliente, proyecto u orden" oninput="window._flujoBuscar=this.value;render()"></div></div></div>'
+    +'<div class="stat-grid"><div class="stat-card" style="--accent-color:var(--sutrak-teal)"><div class="stat-label">Cartera proyectada</div><div class="stat-value">'+fmt.format(cartera)+'</div><div class="stat-sub">antes de IVA</div></div>'
+    +'<div class="stat-card" style="--accent-color:var(--success)"><div class="stat-label">Anticipos de cierres ≥ 90%</div><div class="stat-value text-success">'+fmt.format(cierres)+'</div><div class="stat-sub">antes de IVA</div></div>'
+    +'<div class="stat-card" style="--accent-color:var(--sutrak-dark)"><div class="stat-label">Total proyectado</div><div class="stat-value">'+fmt.format(cartera+cierres)+'</div><div class="stat-sub">'+filas.length+' ingresos en el rango</div></div>'
+    +'<div class="stat-card" style="--accent-color:var(--warn)"><div class="stat-label">Pagos sin fecha</div><div class="stat-value" style="color:var(--warn)">'+sinFecha+'</div><div class="stat-sub">no incluidos en el total</div></div></div>'
+    +(filas.length===0?'<div class="empty-state"><div class="icon">📈</div><p>No hay ingresos proyectados para los filtros seleccionados.</p></div>':
+    '<div class="card" style="padding:0"><div class="table-wrap"><table><thead><tr><th>Fecha estimada</th><th>Tipo</th><th>Cliente</th><th>Proyecto / Orden</th><th>Comercial</th><th>Prob.</th><th style="text-align:right">Estimado sin IVA</th><th style="text-align:right">Equiv. con IVA</th><th>Estado</th></tr></thead><tbody>'
+    +filas.map(function(f){return '<tr><td>'+fmtD(f.fecha)+'</td><td><span class="badge '+(f.tipo==='cartera'?'badge-teal':'badge-ok')+'">'+(f.tipo==='cartera'?'Cartera':'Cierre')+'</span></td><td>'+h(f.cliente||'—')+'</td><td><strong>'+h(f.proyecto||'—')+'</strong><div style="margin-top:3px"><span class="chip">'+h(f.referencia)+'</span></div></td><td>'+h(nombreAsesor(f.codigo_asesor))+'</td><td class="center">'+badgeProbabilidad(f.probabilidad)+'</td><td class="num">'+fmt.format(f.valor_base)+'</td><td class="num text-success">'+fmt.format(f.valor_bruto)+'</td><td>'+estadoFechaProyectada(f.fecha)+'</td></tr>';}).join('')
+    +'</tbody><tfoot><tr><td colspan="6">TOTAL DEL RANGO</td><td class="num">'+fmt.format(cartera+cierres)+'</td><td class="num">'+fmt.format(filas.reduce(function(s,f){return s+f.valor_bruto;},0))+'</td><td></td></tr></tfoot></table></div></div>');
+}
+function exportarProyeccionGerencial(){
+  var desde=window._flujoDesde||inicioMesActual(),hasta=window._flujoHasta||finMesActual(),asesor=window._flujoAsesor||'',tipo=window._flujoTipo||'';
+  var filas=filasProyeccionGerencial().filter(function(f){return (!desde||f.fecha>=desde)&&(!hasta||f.fecha<=hasta)&&(!asesor||f.codigo_asesor===asesor)&&(!tipo||f.tipo===tipo);});
+  var csv='fecha,tipo,cliente,proyecto,referencia,comercial,probabilidad,valor_sin_iva,valor_con_iva\n';
+  filas.forEach(function(f){csv+=[f.fecha,f.tipo,f.cliente,f.proyecto,f.referencia,nombreAsesor(f.codigo_asesor),f.probabilidad,Math.round(f.valor_base),Math.round(f.valor_bruto)].map(function(v){return '"'+String(v==null?'':v).replace(/"/g,'""')+'"';}).join(',')+'\n';});
+  var b=new Blob([csv],{type:'text/csv;charset=utf-8'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='proyeccion_ingresos_'+desde+'_'+hasta+'.csv';a.click();
 }
 
 // ════ MICROSOFT AUTH — OAuth2 PKCE (sin librería externa) ════
@@ -1940,6 +2509,9 @@ function mergeDBForSave(before,after,cloud){
     ingresos: mergeByKey(before.ingresos,after.ingresos,cloud.ingresos,keyIngreso),
     pagos_comision: mergeByKey(before.pagos_comision,after.pagos_comision,cloud.pagos_comision,keyPago),
     liquidaciones: mergeByKey(before.liquidaciones||[],after.liquidaciones||[],cloud.liquidaciones||[],function(l){return l.id||l.periodo||stableJSON(l);}),
+    proyecciones_pagos: mergeByKey(before.proyecciones_pagos||[],after.proyecciones_pagos||[],cloud.proyecciones_pagos||[],function(p){return p.id;}),
+    historial_proyecciones: mergeByKey(before.historial_proyecciones||[],after.historial_proyecciones||[],cloud.historial_proyecciones||[],function(x){return x.id;}),
+    oportunidades: mergeByKey(before.oportunidades||[],after.oportunidades||[],cloud.oportunidades||[],function(o){return o.id;}),
     periodo_actual: after.periodo_actual||cloud.periodo_actual,
   });
 }
@@ -2003,7 +2575,7 @@ async function syncFromSharePoint(){
   try{
     var cloudDB=await loadDBFromSharePointFile();
     var spEmpty=!cloudDB||(
-      cloudDB.ordenes.length===0&&cloudDB.ingresos.length===0&&cloudDB.pagos_comision.length===0
+      cloudDB.ordenes.length===0&&cloudDB.ingresos.length===0&&cloudDB.pagos_comision.length===0&&cloudDB.oportunidades.length===0
     );
     var localHasData=DB.ordenes.length>0||DB.ingresos.length>0||DB.pagos_comision.length>0;
     if(spEmpty&&localHasData){
@@ -2067,10 +2639,8 @@ function _showApp(){
   }
   DB=loadDB();
   navigate('dashboard');
-  // Small delay to ensure token is fully set before SP calls
   setTimeout(function(){ syncFromSharePoint(); }, 500);
 }
-
 async function _authInit(){
   if(window.location.search.includes('code=')){
     var ok=await _handleRedirect();
