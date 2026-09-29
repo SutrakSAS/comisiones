@@ -1910,7 +1910,7 @@ function modalPagoProyectado(ns,id){
   var valor=p?(incluye?p.valor_con_iva:p.valor_base):0;
   showModal('<h3>'+(p?'✏️ EDITAR PAGO PROYECTADO':'+ NUEVO PAGO PROYECTADO')+'</h3><div class="alert alert-info">Disponible para programar: <strong>'+fmt.format(saldoDisponibleOrdenBruto(o,id))+'</strong> con IVA.</div>'
     +'<div class="form-grid"><div class="form-group"><label>Porcentaje del proyecto</label><input id="fp-pct" type="number" min="0" step=".01" value="'+pct.toFixed(2)+'" oninput="syncProyDesdePorcentaje()"></div>'
-    +'<div class="form-group"><label>El valor digitado</label><select id="fp-iva" onchange="syncProyDesdePorcentaje()"><option value="si"'+(incluye?' selected':'')+'>Incluye IVA</option><option value="no"'+(!incluye?' selected':'')+'>No incluye IVA</option></select></div>'
+    +'<div class="form-group"><label>Base para calcular el porcentaje</label><select id="fp-iva" onchange="syncProyDesdeValor()"><option value="si"'+(incluye?' selected':'')+'>Valor total con IVA</option><option value="no"'+(!incluye?' selected':'')+'>Valor antes de IVA</option></select></div>'
     +'<div class="form-group"><label>Valor</label><input id="fp-valor" type="number" min="0" step="1" value="'+Math.round(valor)+'" oninput="syncProyDesdeValor()"></div>'
     +'<div class="form-group"><label>Fecha estimada</label><input id="fp-fecha" type="date" value="'+h(p?p.fecha_estimada:'')+'"></div>'
     +'<div class="form-group" style="grid-column:1/-1"><label>Motivo / observación'+(p?' (obligatorio)':'')+'</label><input id="fp-motivo" placeholder="Acuerdo con el cliente, cambio solicitado, etc."></div></div>'
@@ -1918,15 +1918,16 @@ function modalPagoProyectado(ns,id){
 }
 function syncProyDesdePorcentaje(){
   var ctx=window._proyEdit||{},o=DB.ordenes.find(function(x){return x.numero_s===ctx.ns;});if(!o)return;
-  var pct=parseFloat(document.getElementById('fp-pct').value)||0,base=getValorAntesIva(o)*pct/100;
   var incluye=document.getElementById('fp-iva').value==='si';
-  document.getElementById('fp-valor').value=Math.round(incluye?base*(1+IVA_RATE):base);
+  var pct=parseFloat(document.getElementById('fp-pct').value)||0;
+  var totalReferencia=incluye?getValorConIva(o):getValorAntesIva(o);
+  document.getElementById('fp-valor').value=Math.round(totalReferencia*pct/100);
 }
 function syncProyDesdeValor(){
   var ctx=window._proyEdit||{},o=DB.ordenes.find(function(x){return x.numero_s===ctx.ns;});if(!o)return;
   var valor=parseFloat(document.getElementById('fp-valor').value)||0,incluye=document.getElementById('fp-iva').value==='si';
-  var base=incluye?valor/(1+IVA_RATE):valor;
-  document.getElementById('fp-pct').value=(getValorAntesIva(o)>0?base/getValorAntesIva(o)*100:0).toFixed(2);
+  var totalReferencia=incluye?getValorConIva(o):getValorAntesIva(o);
+  document.getElementById('fp-pct').value=(totalReferencia>0?valor/totalReferencia*100:0).toFixed(2);
 }
 async function guardarPagoProyectado(){
   var ctx=window._proyEdit||{},o=DB.ordenes.find(function(x){return x.numero_s===ctx.ns;});if(!o)return;
@@ -1940,7 +1941,8 @@ async function guardarPagoProyectado(){
   if(usado+bruto>money(getValorConIva(o))+1){toast('El recaudo real y los pagos proyectados superarían el total de la orden con IVA','err');return;}
   var copia=anterior?Object.assign({},anterior):{};
   var p=Object.assign({},anterior||{id:uid(),numero_s:o.numero_s,numero_cuota:pagosProyectadosOrden(o.numero_s,false).length+1,estado:'pendiente',origen:'manual',creado_en:new Date().toISOString(),creado_por:usuarioActual()});
-  p.porcentaje=getValorAntesIva(o)>0?base/getValorAntesIva(o)*100:0;p.valor_base=base;p.valor_con_iva=bruto;p.valor_ingresado=money(valor);p.incluye_iva=incluye;p.fecha_estimada=fecha;p.actualizado_en=new Date().toISOString();
+  var totalReferencia=incluye?getValorConIva(o):getValorAntesIva(o);
+  p.porcentaje=totalReferencia>0?valor/totalReferencia*100:0;p.valor_base=base;p.valor_con_iva=bruto;p.valor_ingresado=money(valor);p.incluye_iva=incluye;p.fecha_estimada=fecha;p.actualizado_en=new Date().toISOString();
   var ok=await runCloudAction(anterior?'Actualizando proyección...':'Creando proyección...',async function(){
     if(anterior){var idx=DB.proyecciones_pagos.findIndex(function(x){return x.id===p.id;});if(idx>=0)DB.proyecciones_pagos[idx]=p;}
     else DB.proyecciones_pagos.push(p);
