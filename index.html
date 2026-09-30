@@ -571,6 +571,16 @@ function calcOrdenStats(orden) {
   };
 }
 
+function getSaldoPendienteOrden(orden, stats) {
+  stats = stats || calcOrdenStats(orden);
+  return money(Math.max(0, stats.pendiente_recaudo));
+}
+function esOrdenRecaudada(orden, stats) {
+  stats = stats || calcOrdenStats(orden);
+  return stats.total_recaudado > 0 &&
+    getSaldoPendienteOrden(orden, stats) <= money(getRetencionEstimada(orden)) + 1;
+}
+
 function calcAsesorStats(asesor) {
   const ordenes = DB.ordenes.filter(o => o.codigo_asesor === asesor.codigo);
   let total_recaudado = 0, comision_generada = 0;
@@ -922,7 +932,8 @@ async function eliminarOrden(ns){
 function verDetalleOrden(ns){
   const o=DB.ordenes.find(o2=>o2.numero_s===ns);if(!o)return;
   const s=calcOrdenStats(o);const a=DB.asesores.find(a2=>a2.codigo===o.codigo_asesor);
-  const pctR=s.umbral_recaudo>0?Math.min(1,s.total_recaudado/s.umbral_recaudo):0;
+  const saldoPendiente=getSaldoPendienteOrden(o,s);const recaudada=esOrdenRecaudada(o,s);
+  const pctR=recaudada?1:(s.umbral_recaudo>0?Math.min(1,s.total_recaudado/s.umbral_recaudo):0);
   showModal(`<h3>📋 ${o.numero_s} — ${o.nombre_proyecto}</h3>
 <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px">
   <div class="liq-asesor"><div class="section-label">Cliente</div><div style="font-weight:700">${o.cliente||'—'}</div></div>
@@ -936,8 +947,8 @@ function verDetalleOrden(ns){
 <div class="progress-wrap" style="margin-bottom:5px"><div class="progress-bar" style="width:${(pctR*100).toFixed(1)}%"></div></div>
 <div class="flex-between text-muted" style="font-size:0.78rem;margin-bottom:14px">
   <span class="text-success">Recaudado: ${fmt.format(s.total_recaudado)}</span>
-  <span>${(pctR*100).toFixed(1)}%</span>
-  <span>Pendiente: ${fmt.format(s.pendiente_recaudo)}</span>
+  <span>${recaudada?'Recaudada 100%':(pctR*100).toFixed(1)+'%'}</span>
+  <span>${recaudada?'Diferencia dentro del umbral':'Pendiente'}: ${fmt.format(saldoPendiente)}</span>
 </div>
 <div class="section-label">COMISIÓN GENERADA</div>
 <div style="font-family:var(--bebas);font-size:1.4rem;color:var(--sutrak-teal);margin-bottom:4px">${fmt.format(s.comision_generada)}</div>
@@ -2025,12 +2036,18 @@ async function convertirProyeccion(){
 function ordenes(){
   var search=(window._searchOrdenes||'').toLowerCase();
   var filtroAsesor=window._filterOrdenAsesor||'';
+  var estadoOrdenes=window._estadoOrdenes||'pendientes';
+  var estados=DB.ordenes.map(function(o){var s=calcOrdenStats(o);return {orden:o,stats:s,recaudada:esOrdenRecaudada(o,s)};});
+  var totalPendientes=estados.filter(function(x){return !x.recaudada;}).length;
+  var totalTerminadas=estados.filter(function(x){return x.recaudada;}).length;
   var filtradas=DB.ordenes.filter(function(o){
     var a=asesorDe(o.codigo_asesor);
+    var s=calcOrdenStats(o),recaudada=esOrdenRecaudada(o,s);
     var coincide=!search||(o.numero_s||'').toLowerCase().includes(search)||(o.nombre_proyecto||'').toLowerCase().includes(search)||(o.cliente||'').toLowerCase().includes(search)||(o.codigo_asesor||'').toLowerCase().includes(search)||(a&&a.nombre.toLowerCase().includes(search));
-    return coincide&&(!filtroAsesor||o.codigo_asesor===filtroAsesor);
+    var coincideEstado=estadoOrdenes==='terminadas'?recaudada:!recaudada;
+    return coincideEstado&&coincide&&(!filtroAsesor||o.codigo_asesor===filtroAsesor);
   });
-  var sinPlan=DB.ordenes.filter(function(o){return calcOrdenStats(o).pendiente_recaudo>1&&pagosProyectadosOrden(o.numero_s,false).length===0;}).length;
+  var sinPlan=DB.ordenes.filter(function(o){var s=calcOrdenStats(o);return !esOrdenRecaudada(o,s)&&pagosProyectadosOrden(o.numero_s,false).length===0;}).length;
   var totalProyectado=DB.proyecciones_pagos.filter(function(p){return p.estado==='pendiente';}).reduce(function(s,p){return s+getValorProyectado(p);},0);
   var totalPagado=DB.ingresos.reduce(function(s,i){return s+(parseFloat(i.valor)||0);},0);
   return '<div class="page-header flex-between"><div><h2>ÓRDENES DE VENTA <span>Y CARTERA</span></h2><p>Recaudos realizados y programación futura por proyecto</p></div>'
@@ -2038,21 +2055,23 @@ function ordenes(){
     +DB.asesores.filter(function(a){return a.activo||a.solo_flujo;}).map(function(a){return '<option value="'+h(a.codigo)+'"'+(filtroAsesor===a.codigo?' selected':'')+'>'+h(a.nombre)+'</option>';}).join('')
     +'</select><input id="search-ordenes" class="search-box" placeholder="Buscar orden, proyecto, cliente o comercial" value="'+h(window._searchOrdenes||'')+'" oninput="window._searchOrdenes=this.value;render()">'
     +'<button class="btn btn-teal" onclick="modalNuevaOrden()">+ Nueva Orden</button></div></div>'
+    +'<div class="flex-row" style="margin-bottom:14px;gap:6px"><button class="btn '+(estadoOrdenes==='pendientes'?'btn-primary':'btn-ghost')+'" onclick="window._estadoOrdenes=\'pendientes\';render()">Pendientes ('+totalPendientes+')</button>'
+    +'<button class="btn '+(estadoOrdenes==='terminadas'?'btn-primary':'btn-ghost')+'" onclick="window._estadoOrdenes=\'terminadas\';render()">Terminadas ('+totalTerminadas+')</button></div>'
     +'<div class="stat-grid" style="grid-template-columns:repeat(3,1fr)"><div class="stat-card" style="--accent-color:var(--success)"><div class="stat-label">Recaudos pagados</div><div class="stat-value text-success">'+fmt.format(totalPagado)+'</div><div class="stat-sub">'+DB.ingresos.length+' pagos registrados</div></div>'
     +'<div class="stat-card" style="--accent-color:var(--sutrak-teal)"><div class="stat-label">Pagos proyectados</div><div class="stat-value text-teal">'+fmt.format(totalProyectado)+'</div><div class="stat-sub">montos registrados</div></div>'
     +'<div class="stat-card" style="--accent-color:'+(sinPlan?'var(--warn)':'var(--success)')+'"><div class="stat-label">Órdenes sin proyección</div><div class="stat-value" style="color:'+(sinPlan?'var(--warn)':'var(--success)')+'">'+sinPlan+'</div><div class="stat-sub">con saldo pendiente</div></div></div>'
     +(filtradas.length===0?'<div class="empty-state"><div class="icon">📋</div><p>Sin órdenes para mostrar.</p></div>':
-    '<div class="card" style="padding:0"><div class="table-wrap"><table><thead><tr><th>Orden / Proyecto</th><th>Cliente</th><th>Comercial</th><th style="text-align:right">Venta sin IVA</th><th style="text-align:right">Pagado</th><th style="text-align:right">Saldo con IVA</th><th>Próximo pago</th><th>Plan de pagos</th><th style="text-align:right">Comisión gen.</th><th></th></tr></thead><tbody>'
+    '<div class="card" style="padding:0"><div class="table-wrap"><table><thead><tr><th>Orden / Proyecto</th><th>Cliente</th><th>Comercial</th><th style="text-align:right">Venta sin IVA</th><th style="text-align:right">Pagado</th><th style="text-align:right">Saldo al umbral</th><th>Próximo pago</th><th>Estado / Plan</th><th style="text-align:right">Comisión gen.</th><th></th></tr></thead><tbody>'
     +filtradas.map(function(o){
       var s=calcOrdenStats(o),a=asesorDe(o.codigo_asesor),pagos=pagosProyectadosOrden(o.numero_s,false),pendientes=pagos.filter(function(p){return p.estado==='pendiente';});
-      var proximo=pendientes.filter(function(p){return p.fecha_estimada;}).sort(function(x,y){return x.fecha_estimada.localeCompare(y.fecha_estimada);})[0];
+      var recaudada=esOrdenRecaudada(o,s),proximo=recaudada?null:pendientes.filter(function(p){return p.fecha_estimada;}).sort(function(x,y){return x.fecha_estimada.localeCompare(y.fecha_estimada);})[0];
       var pagados=DB.ingresos.filter(function(i){return i.numero_s===o.numero_s;});
-      var saldo=Math.max(0,money(getValorConIva(o))-totalRecaudadoOrdenBruto(o.numero_s));
-      var requierePlan=s.pendiente_recaudo>1&&!pagos.length;
-      var plan=pagos.length?'<span class="badge badge-ok">'+pagados.length+' pagado(s)</span> <span class="badge badge-teal">'+pendientes.length+' proyectado(s)</span>':requierePlan?'<span class="badge badge-warn">Completar proyección</span>':'<span class="badge badge-ok">Pagado</span>';
+      var saldo=getSaldoPendienteOrden(o,s);
+      var requierePlan=!recaudada&&!pagos.length;
+      var plan=recaudada?'<span class="badge badge-ok">Recaudada 100%</span>':pagos.length?'<span class="badge badge-ok">'+pagados.length+' pagado(s)</span> <span class="badge badge-teal">'+pendientes.length+' proyectado(s)</span>':'<span class="badge badge-warn">Completar proyección</span>';
       return '<tr style="'+(requierePlan?'background:var(--warn-light)':'')+'"><td><span class="chip">'+h(o.numero_s)+'</span><div style="font-weight:700;margin-top:5px">'+h(o.nombre_proyecto)+'</div>'+(requierePlan?'<div style="font-size:.7rem;color:var(--warn);font-weight:700;margin-top:4px">Sin plan de pagos</div>':'')+'</td>'
         +'<td>'+h(o.cliente||'—')+'</td><td>'+h(a?a.nombre:o.codigo_asesor)+(o.comisionable===false?'<div><span class="badge badge-gray">Sin comisión</span></div>':'')+'</td>'
-        +'<td class="num">'+fmt.format(o.valor_venta)+'</td><td class="num text-success">'+fmt.format(s.total_recaudado)+'</td><td class="num" style="color:var(--warn)">'+fmt.format(saldo)+'</td>'
+        +'<td class="num">'+fmt.format(o.valor_venta)+'</td><td class="num text-success">'+fmt.format(s.total_recaudado)+'</td><td class="num" style="color:'+(recaudada?'var(--success)':'var(--warn)')+'">'+fmt.format(saldo)+(recaudada?'<div style="font-size:.68rem;font-family:var(--font);font-weight:700">Dentro del umbral</div>':'')+'</td>'
         +'<td>'+(proximo?'<strong>'+fmtD(proximo.fecha_estimada)+'</strong><div class="text-teal" style="font-size:.75rem">'+fmt.format(getValorProyectado(proximo))+'</div>':'—')+'</td><td>'+plan+'</td>'
         +'<td class="num" style="color:var(--sutrak-teal)">'+fmt.format(s.comision_generada)+'</td><td><div class="flex-row" style="gap:4px;flex-wrap:wrap">'
         +'<button class="btn btn-primary btn-sm" onclick="abrirProyeccionOrden(\''+h(o.numero_s)+'\')">Cartera</button><button class="btn btn-ghost btn-sm" title="Detalle" onclick="verDetalleOrden(\''+h(o.numero_s)+'\')">👁</button>'
@@ -2075,12 +2094,12 @@ function abrirProyeccionOrden(ns){
   var o=DB.ordenes.find(function(x){return x.numero_s===ns;});if(!o)return;
   var pagos=pagosProyectadosOrden(ns,false),ingresosOrden=DB.ingresos.filter(function(i){return i.numero_s===ns;}).sort(function(a,b){return (a.fecha||'').localeCompare(b.fecha||'');});
   var pendientes=pagos.filter(function(p){return p.estado==='pendiente';});
-  var rec=totalRecaudadoOrdenBruto(ns),proy=totalProyectadoOrdenBruto(ns),total=money(getValorConIva(o)),libre=Math.max(0,total-rec-proy),saldoPendiente=calcOrdenStats(o).pendiente_recaudo;
+  var stats=calcOrdenStats(o),recaudada=esOrdenRecaudada(o,stats),rec=totalRecaudadoOrdenBruto(ns),proy=totalProyectadoOrdenBruto(ns),total=money(getValorConIva(o)),libre=Math.max(0,total-rec-proy),saldoPendiente=getSaldoPendienteOrden(o,stats),requierePlan=!recaudada&&!pagos.length;
   var filasPagadas=ingresosOrden.map(function(i){return '<tr><td>'+fmtD(i.fecha)+'</td><td><span class="badge badge-ok">Pagado</span></td><td>'+(i.referencia?h(i.referencia):'Recaudo real')+'</td><td class="num text-success">'+fmt.format(i.valor)+'</td><td class="num">—</td><td></td></tr>';}).join('');
   var filasProyectadas=pendientes.map(function(p){return '<tr><td>'+fmtD(p.fecha_estimada)+'</td><td>'+estadoFechaProyectada(p.fecha_estimada).replace('Programada','Proyectado')+'</td><td>Cuota '+(p.numero_cuota||'—')+' · '+(parseFloat(p.porcentaje)||0).toFixed(2)+'%</td><td class="num">—</td><td class="num text-teal">'+fmt.format(getValorProyectado(p))+'</td><td><div class="flex-row" style="gap:4px"><button class="btn btn-ghost btn-sm" onclick="modalPagoProyectado(\''+h(ns)+'\',\''+h(p.id)+'\')">✏️</button><button class="btn btn-success btn-sm" onclick="modalConvertirProyeccion(\''+h(p.id)+'\')">Registrar pago</button><button class="btn btn-danger btn-sm" onclick="eliminarPagoProyectado(\''+h(p.id)+'\')">🗑</button></div></td></tr>';}).join('');
   showWideModal('<div class="flex-between"><h3>📋 '+h(ns)+' · '+h(o.nombre_proyecto)+'</h3><div class="flex-row">'
-    +(pagos.length?'<button class="btn btn-teal btn-sm" onclick="modalPagoProyectado(\''+h(ns)+'\')">+ Agregar cuota</button>':saldoPendiente>1?'<button class="btn btn-teal btn-sm" onclick="inicializarPlanOrden(\''+h(ns)+'\')">Crear plan 50/30/20</button>':'')+'</div></div>'
-    +(!pagos.length&&saldoPendiente>1?'<div class="alert alert-warn"><strong>Esta orden tiene saldo pendiente y no tiene proyección de pagos.</strong> Crea el plan inicial y completa las fechas acordadas con el cliente.</div>':'')
+    +(pagos.length?'<button class="btn btn-teal btn-sm" onclick="modalPagoProyectado(\''+h(ns)+'\')">+ Agregar cuota</button>':requierePlan?'<button class="btn btn-teal btn-sm" onclick="inicializarPlanOrden(\''+h(ns)+'\')">Crear plan 50/30/20</button>':'')+'</div></div>'
+    +(recaudada?'<div class="alert alert-success"><strong>Orden recaudada al 100%.</strong> La diferencia de '+fmt.format(saldoPendiente)+' está dentro del umbral permitido.</div>':requierePlan?'<div class="alert alert-warn"><strong>Esta orden tiene saldo pendiente y no tiene proyección de pagos.</strong> Crea el plan inicial y completa las fechas acordadas con el cliente.</div>':'')
     +'<div class="projection-summary"><div class="liq-asesor"><div class="section-label">Total con IVA</div><strong>'+fmt.format(total)+'</strong></div><div class="liq-asesor"><div class="section-label">Pagado</div><strong class="text-success">'+fmt.format(rec)+'</strong></div><div class="liq-asesor"><div class="section-label">Proyectado</div><strong class="text-teal">'+fmt.format(proy)+'</strong></div><div class="liq-asesor"><div class="section-label">Sin programar</div><strong style="color:var(--warn)">'+fmt.format(libre)+'</strong></div></div>'
     +((filasPagadas||filasProyectadas)?'<div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Estado</th><th>Detalle</th><th style="text-align:right">Pagado</th><th style="text-align:right">Proyectado</th><th></th></tr></thead><tbody>'+filasPagadas+filasProyectadas+'</tbody></table></div>':'<div class="empty-state"><p>No hay pagos ni proyecciones registradas.</p></div>')
     +'<div class="modal-footer"><button class="btn btn-ghost" onclick="verHistorialProyeccion(\''+h(ns)+'\')">Historial</button><button class="btn btn-success" onclick="modalNuevoIngreso(\''+h(ns)+'\')">+ Registrar recaudo</button><button class="btn btn-primary" onclick="closeModal()">Cerrar</button></div>');
