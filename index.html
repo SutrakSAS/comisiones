@@ -414,6 +414,7 @@ td.center { text-align: center; }
 <div id="modal-container"></div>
 <div id="toast"></div>
 
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 <script>
 // ═══════════════════════════════════════════════════════
 // DATA LAYER
@@ -2293,16 +2294,126 @@ function filasProyeccionGerencial(){
   });
   return filas;
 }
-function proyeccion_gerencial(){
-  var desde=window._flujoDesde||inicioMesActual(),hasta=window._flujoHasta||finMesActual(),asesor=window._flujoAsesor||'',tipo=window._flujoTipo||'',buscar=(window._flujoBuscar||'').toLowerCase();
-  var filas=filasProyeccionGerencial().filter(function(f){
+function filasFiltradasProyeccionGerencial(tipoForzado){
+  var desde=window._flujoDesde||inicioMesActual(),hasta=window._flujoHasta||finMesActual(),asesor=window._flujoAsesor||'';
+  var tipo=tipoForzado==null?(window._flujoTipo||''):tipoForzado,buscar=(window._flujoBuscar||'').toLowerCase();
+  return filasProyeccionGerencial().filter(function(f){
     return (!desde||f.fecha>=desde)&&(!hasta||f.fecha<=hasta)&&(!asesor||f.codigo_asesor===asesor)&&(!tipo||f.tipo===tipo)
       &&(!buscar||(f.cliente||'').toLowerCase().includes(buscar)||(f.proyecto||'').toLowerCase().includes(buscar)||(f.referencia||'').toLowerCase().includes(buscar));
   }).sort(function(a,b){return a.fecha.localeCompare(b.fecha);});
+}
+function fechaExcel(v){
+  if(!v)return '';
+  var p=String(v).slice(0,10).split('-');
+  if(p.length!==3)return v;
+  return new Date(parseInt(p[0],10),parseInt(p[1],10)-1,parseInt(p[2],10),12,0,0);
+}
+function estadoFechaTexto(fecha){
+  if(!fecha)return 'Sin fecha';
+  return fecha<new Date().toISOString().slice(0,10)?'Vencida':'Programada';
+}
+function crearHojaExcel(columnas,filas){
+  var matriz=[columnas.map(function(c){return c.titulo;})];
+  filas.forEach(function(f){matriz.push(columnas.map(function(c){return f[c.clave]==null?'':f[c.clave];}));});
+  var ws=XLSX.utils.aoa_to_sheet(matriz,{cellDates:true});
+  ws['!cols']=columnas.map(function(c){return {wch:c.ancho||16};});
+  ws['!autofilter']={ref:'A1:'+XLSX.utils.encode_cell({r:Math.max(0,filas.length),c:columnas.length-1})};
+  columnas.forEach(function(c,ci){
+    if(!c.formato)return;
+    for(var ri=1;ri<=filas.length;ri++){
+      var celda=ws[XLSX.utils.encode_cell({r:ri,c:ci})];
+      if(celda)celda.z=c.formato;
+    }
+  });
+  return ws;
+}
+function agregarHojaExcel(wb,nombre,columnas,filas){
+  XLSX.utils.book_append_sheet(wb,crearHojaExcel(columnas,filas),nombre.slice(0,31));
+}
+function excelDisponible(){
+  if(typeof XLSX!=='undefined')return true;
+  toast('No se pudo cargar el generador de Excel. Recarga la página e intenta de nuevo.','err');
+  return false;
+}
+function filtrosBaseExportacion(){
+  return {desde:window._flujoDesde||inicioMesActual(),hasta:window._flujoHasta||finMesActual(),asesor:window._flujoAsesor||'',buscar:(window._flujoBuscar||'').toLowerCase()};
+}
+function ordenCoincideExportacion(o,f){
+  var a=nombreAsesor(o.codigo_asesor).toLowerCase();
+  return (!f.asesor||o.codigo_asesor===f.asesor)&&(!f.buscar||(o.numero_s||'').toLowerCase().includes(f.buscar)||(o.cliente||'').toLowerCase().includes(f.buscar)||(o.nombre_proyecto||'').toLowerCase().includes(f.buscar)||a.includes(f.buscar));
+}
+function filaExcelCartera(o,p){
+  var s=calcOrdenStats(o),recaudada=esOrdenRecaudada(o,s);
+  return {
+    orden:o.numero_s,cliente:o.cliente||'',proyecto:o.nombre_proyecto||'',comercial:nombreAsesor(o.codigo_asesor),fecha_orden:fechaExcel(o.fecha),
+    venta_sin_iva:money(getValorAntesIva(o)),total_con_iva:money(getValorConIva(o)),recaudado:money(s.total_recaudado),saldo_umbral:getSaldoPendienteOrden(o,s),
+    estado_orden:recaudada?'Recaudada 100%':'Pendiente',cuota:p.numero_cuota||'',porcentaje:(parseFloat(p.porcentaje)||0)/100,
+    fecha_estimada:fechaExcel(p.fecha_estimada),valor_proyectado:getValorProyectado(p),estado_fecha:estadoFechaTexto(p.fecha_estimada),origen:p.origen||'',actualizado:p.actualizado_en||p.creado_en||''
+  };
+}
+function exportarExcelCartera(){
+  if(!excelDisponible())return;
+  var f=filtrosBaseExportacion();
+  var ordenes=DB.ordenes.filter(function(o){return ordenCoincideExportacion(o,f)&&pagosProyectadosOrden(o.numero_s,true).length>0;});
+  var planCompleto=[];
+  ordenes.forEach(function(o){pagosProyectadosOrden(o.numero_s,true).forEach(function(p){planCompleto.push(filaExcelCartera(o,p));});});
+  planCompleto.sort(function(a,b){var fa=a.fecha_estimada instanceof Date?a.fecha_estimada.getTime():Infinity,fb=b.fecha_estimada instanceof Date?b.fecha_estimada.getTime():Infinity;return fa-fb;});
+  var flujo=planCompleto.filter(function(r){var iso=r.fecha_estimada instanceof Date?r.fecha_estimada.getFullYear()+'-'+String(r.fecha_estimada.getMonth()+1).padStart(2,'0')+'-'+String(r.fecha_estimada.getDate()).padStart(2,'0'):'';return iso&&(!f.desde||iso>=f.desde)&&(!f.hasta||iso<=f.hasta);});
+  var resumen=ordenes.map(function(o){
+    var s=calcOrdenStats(o),pagos=pagosProyectadosOrden(o.numero_s,true),fechados=pagos.filter(function(p){return p.fecha_estimada;});
+    var prox=fechados.sort(function(a,b){return a.fecha_estimada.localeCompare(b.fecha_estimada);})[0];
+    return {orden:o.numero_s,cliente:o.cliente||'',proyecto:o.nombre_proyecto||'',comercial:nombreAsesor(o.codigo_asesor),fecha_orden:fechaExcel(o.fecha),venta_sin_iva:money(getValorAntesIva(o)),total_con_iva:money(getValorConIva(o)),recaudado:money(s.total_recaudado),saldo_umbral:getSaldoPendienteOrden(o,s),estado_orden:esOrdenRecaudada(o,s)?'Recaudada 100%':'Pendiente',cuotas_pendientes:pagos.length,cuotas_sin_fecha:pagos.filter(function(p){return !p.fecha_estimada;}).length,total_proyectado:pagos.reduce(function(t,p){return t+getValorProyectado(p);},0),proxima_fecha:fechaExcel(prox&&prox.fecha_estimada),proximo_valor:prox?getValorProyectado(prox):0};
+  });
+  var columnasPlan=[
+    {clave:'orden',titulo:'Orden S',ancho:13},{clave:'cliente',titulo:'Cliente',ancho:30},{clave:'proyecto',titulo:'Proyecto',ancho:34},{clave:'comercial',titulo:'Comercial',ancho:24},{clave:'fecha_orden',titulo:'Fecha orden',ancho:14,formato:'dd/mm/yyyy'},
+    {clave:'venta_sin_iva',titulo:'Venta sin IVA',ancho:17,formato:'$#,##0'},{clave:'total_con_iva',titulo:'Total con IVA',ancho:17,formato:'$#,##0'},{clave:'recaudado',titulo:'Recaudado',ancho:17,formato:'$#,##0'},{clave:'saldo_umbral',titulo:'Saldo al umbral',ancho:18,formato:'$#,##0'},{clave:'estado_orden',titulo:'Estado orden',ancho:18},
+    {clave:'cuota',titulo:'Cuota',ancho:10},{clave:'porcentaje',titulo:'% del proyecto',ancho:15,formato:'0.00%'},{clave:'fecha_estimada',titulo:'Fecha estimada recaudo',ancho:22,formato:'dd/mm/yyyy'},{clave:'valor_proyectado',titulo:'Valor proyectado',ancho:19,formato:'$#,##0'},{clave:'estado_fecha',titulo:'Estado fecha',ancho:15},{clave:'origen',titulo:'Origen proyección',ancho:20},{clave:'actualizado',titulo:'Última actualización',ancho:23}
+  ];
+  var columnasResumen=[
+    {clave:'orden',titulo:'Orden S',ancho:13},{clave:'cliente',titulo:'Cliente',ancho:30},{clave:'proyecto',titulo:'Proyecto',ancho:34},{clave:'comercial',titulo:'Comercial',ancho:24},{clave:'fecha_orden',titulo:'Fecha orden',ancho:14,formato:'dd/mm/yyyy'},
+    {clave:'venta_sin_iva',titulo:'Venta sin IVA',ancho:17,formato:'$#,##0'},{clave:'total_con_iva',titulo:'Total con IVA',ancho:17,formato:'$#,##0'},{clave:'recaudado',titulo:'Recaudado',ancho:17,formato:'$#,##0'},{clave:'saldo_umbral',titulo:'Saldo al umbral',ancho:18,formato:'$#,##0'},{clave:'estado_orden',titulo:'Estado orden',ancho:18},
+    {clave:'cuotas_pendientes',titulo:'Cuotas pendientes',ancho:18},{clave:'cuotas_sin_fecha',titulo:'Cuotas sin fecha',ancho:17},{clave:'total_proyectado',titulo:'Total proyectado',ancho:19,formato:'$#,##0'},{clave:'proxima_fecha',titulo:'Próxima fecha',ancho:15,formato:'dd/mm/yyyy'},{clave:'proximo_valor',titulo:'Próximo valor',ancho:18,formato:'$#,##0'}
+  ];
+  var wb=XLSX.utils.book_new();wb.Props={Title:'Proyección de cartera Sutrak',Company:'Sutrak S.A.S'};
+  agregarHojaExcel(wb,'Flujo filtrado',columnasPlan,flujo);
+  agregarHojaExcel(wb,'Plan completo',columnasPlan,planCompleto);
+  agregarHojaExcel(wb,'Resumen ordenes',columnasResumen,resumen);
+  XLSX.writeFile(wb,'proyeccion_cartera_'+f.desde+'_'+f.hasta+'.xlsx',{compression:true,cellDates:true});
+  toast('Excel de cartera descargado: '+flujo.length+' pago(s) en el rango');
+}
+function filaExcelCierre(o){
+  var prob=(parseFloat(o.probabilidad)||0)/100;
+  return {cliente:o.cliente||'',proyecto:o.nombre_proyecto||'',comercial:nombreAsesor(o.codigo_asesor),valor_proyecto:money(o.valor_base),probabilidad:prob,fecha_cierre:fechaExcel(o.fecha_cierre),fecha_anticipo:fechaExcel(o.fecha_anticipo),anticipo_proyectado:money(o.anticipo_base),incluido_flujo:o.estado==='activo'&&prob>=.9&&o.fecha_anticipo?'Sí':'No',estado:o.estado||'activo',orden_s:o.orden_numero_s||'',observaciones:o.notas||'',motivo_perdida:o.motivo_perdida||'',actualizado:o.actualizado_en||o.creado_en||''};
+}
+function exportarExcelCierres(){
+  if(!excelDisponible())return;
+  var f=filtrosBaseExportacion();
+  var pipeline=DB.oportunidades.filter(function(o){
+    var texto=((o.cliente||'')+' '+(o.nombre_proyecto||'')+' '+nombreAsesor(o.codigo_asesor)).toLowerCase();
+    return (!f.asesor||o.codigo_asesor===f.asesor)&&(!f.buscar||texto.includes(f.buscar));
+  }).map(filaExcelCierre);
+  var flujo=pipeline.filter(function(r){
+    if(r.estado!=='activo'||r.probabilidad<.9||!(r.fecha_anticipo instanceof Date))return false;
+    var iso=r.fecha_anticipo.getFullYear()+'-'+String(r.fecha_anticipo.getMonth()+1).padStart(2,'0')+'-'+String(r.fecha_anticipo.getDate()).padStart(2,'0');
+    return (!f.desde||iso>=f.desde)&&(!f.hasta||iso<=f.hasta);
+  }).sort(function(a,b){return a.fecha_anticipo-b.fecha_anticipo;});
+  var columnas=[
+    {clave:'cliente',titulo:'Cliente',ancho:30},{clave:'proyecto',titulo:'Proyecto',ancho:34},{clave:'comercial',titulo:'Comercial',ancho:24},{clave:'valor_proyecto',titulo:'Valor proyecto sin IVA',ancho:22,formato:'$#,##0'},{clave:'probabilidad',titulo:'Probabilidad',ancho:14,formato:'0%'},
+    {clave:'fecha_cierre',titulo:'Fecha estimada cierre',ancho:20,formato:'dd/mm/yyyy'},{clave:'fecha_anticipo',titulo:'Fecha estimada anticipo',ancho:22,formato:'dd/mm/yyyy'},{clave:'anticipo_proyectado',titulo:'Anticipo proyectado sin IVA',ancho:26,formato:'$#,##0'},{clave:'incluido_flujo',titulo:'Incluido en flujo',ancho:16},{clave:'estado',titulo:'Estado',ancho:14},{clave:'orden_s',titulo:'Orden S convertida',ancho:18},{clave:'observaciones',titulo:'Observaciones',ancho:38},{clave:'motivo_perdida',titulo:'Motivo pérdida',ancho:30},{clave:'actualizado',titulo:'Última actualización',ancho:23}
+  ];
+  var wb=XLSX.utils.book_new();wb.Props={Title:'Proyección de cierres Sutrak',Company:'Sutrak S.A.S'};
+  agregarHojaExcel(wb,'Cierres filtrados',columnas,flujo);
+  agregarHojaExcel(wb,'Pipeline completo',columnas,pipeline);
+  XLSX.writeFile(wb,'proyeccion_cierres_'+f.desde+'_'+f.hasta+'.xlsx',{compression:true,cellDates:true});
+  toast('Excel de cierres descargado: '+flujo.length+' proyecto(s) en el rango');
+}
+function proyeccion_gerencial(){
+  var desde=window._flujoDesde||inicioMesActual(),hasta=window._flujoHasta||finMesActual(),asesor=window._flujoAsesor||'',tipo=window._flujoTipo||'';
+  var filas=filasFiltradasProyeccionGerencial();
   var cartera=filas.filter(function(f){return f.tipo==='cartera';}).reduce(function(s,f){return s+f.valor;},0);
   var cierres=filas.filter(function(f){return f.tipo==='cierre';}).reduce(function(s,f){return s+f.valor;},0);
   var sinFecha=DB.proyecciones_pagos.filter(function(p){return p.estado==='pendiente'&&!p.fecha_estimada;}).length;
-  return '<div class="page-header flex-between"><div><h2>PROYECCIÓN <span>GERENCIAL DE INGRESOS</span></h2><p>Montos proyectados registrados, sin conversiones de IVA</p></div><button class="btn btn-ghost" onclick="exportarProyeccionGerencial()">↓ Exportar CSV</button></div>'
+  return '<div class="page-header flex-between"><div><h2>PROYECCIÓN <span>GERENCIAL DE INGRESOS</span></h2><p>Montos proyectados registrados, sin conversiones de IVA</p></div><div class="flex-row" style="flex-wrap:wrap"><button class="btn btn-ghost" onclick="exportarExcelCierres()">↓ Excel cierres</button><button class="btn btn-teal" onclick="exportarExcelCartera()">↓ Excel cartera</button></div></div>'
     +'<div class="card"><div class="forecast-filters"><div class="form-group"><label>Desde</label><input type="date" value="'+h(desde)+'" onchange="window._flujoDesde=this.value;render()"></div><div class="form-group"><label>Hasta</label><input type="date" value="'+h(hasta)+'" onchange="window._flujoHasta=this.value;render()"></div>'
     +'<div class="form-group"><label>Comercial</label><select onchange="window._flujoAsesor=this.value;render()"><option value="">Todos</option>'+asesoresParaFlujo().map(function(a){return '<option value="'+h(a.codigo)+'"'+(asesor===a.codigo?' selected':'')+'>'+h(a.nombre)+'</option>';}).join('')+'</select></div>'
     +'<div class="form-group"><label>Tipo de ingreso</label><select onchange="window._flujoTipo=this.value;render()"><option value="">Todos</option><option value="cartera"'+(tipo==='cartera'?' selected':'')+'>Cartera de órdenes</option><option value="cierre"'+(tipo==='cierre'?' selected':'')+'>Anticipos de cierres</option></select></div>'
@@ -2315,13 +2426,6 @@ function proyeccion_gerencial(){
     '<div class="card" style="padding:0"><div class="table-wrap"><table><thead><tr><th>Fecha estimada</th><th>Tipo</th><th>Cliente</th><th>Proyecto / Orden</th><th>Comercial</th><th>Prob.</th><th style="text-align:right">Valor proyectado</th><th>Estado</th></tr></thead><tbody>'
     +filas.map(function(f){return '<tr><td>'+fmtD(f.fecha)+'</td><td><span class="badge '+(f.tipo==='cartera'?'badge-teal':'badge-ok')+'">'+(f.tipo==='cartera'?'Cartera':'Cierre')+'</span></td><td>'+h(f.cliente||'—')+'</td><td><strong>'+h(f.proyecto||'—')+'</strong><div style="margin-top:3px"><span class="chip">'+h(f.referencia)+'</span></div></td><td>'+h(nombreAsesor(f.codigo_asesor))+'</td><td class="center">'+badgeProbabilidad(f.probabilidad)+'</td><td class="num text-success">'+fmt.format(f.valor)+'</td><td>'+estadoFechaProyectada(f.fecha)+'</td></tr>';}).join('')
     +'</tbody><tfoot><tr><td colspan="6">TOTAL DEL RANGO</td><td class="num">'+fmt.format(cartera+cierres)+'</td><td></td></tr></tfoot></table></div></div>');
-}
-function exportarProyeccionGerencial(){
-  var desde=window._flujoDesde||inicioMesActual(),hasta=window._flujoHasta||finMesActual(),asesor=window._flujoAsesor||'',tipo=window._flujoTipo||'';
-  var filas=filasProyeccionGerencial().filter(function(f){return (!desde||f.fecha>=desde)&&(!hasta||f.fecha<=hasta)&&(!asesor||f.codigo_asesor===asesor)&&(!tipo||f.tipo===tipo);});
-  var csv='fecha,tipo,cliente,proyecto,referencia,comercial,probabilidad,valor_proyectado\n';
-  filas.forEach(function(f){csv+=[f.fecha,f.tipo,f.cliente,f.proyecto,f.referencia,nombreAsesor(f.codigo_asesor),f.probabilidad,Math.round(f.valor)].map(function(v){return '"'+String(v==null?'':v).replace(/"/g,'""')+'"';}).join(',')+'\n';});
-  var b=new Blob([csv],{type:'text/csv;charset=utf-8'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='proyeccion_ingresos_'+desde+'_'+hasta+'.csv';a.click();
 }
 
 // ════ MICROSOFT AUTH — OAuth2 PKCE (sin librería externa) ════
