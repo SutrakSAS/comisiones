@@ -518,12 +518,39 @@ function getBaseComisionableIngreso(orden, ingreso) {
   }
   return Math.max(0, Math.min(parseFloat(ingreso.valor)||0, valorVenta - acumuladoPrevio));
 }
-function getBaseComisionableOrden(orden, filtro) {
+function diasRecaudoValidos(valor) {
+  const texto = String(valor ?? '').trim();
+  if (!/^\d+$/.test(texto)) return null;
+  const dias = Number(texto);
+  return Number.isSafeInteger(dias) ? dias : null;
+}
+function factorComisionRecaudo(ingreso) {
+  const dias = diasRecaudoValidos(ingreso.dias_recaudo);
+  if (ingreso.tipo_recaudo === 'anticipo' || dias === null || dias <= 30) return 1;
+  if (dias <= 45) return 0.7;
+  if (dias <= 60) return 0.5;
+  if (dias <= 90) return 0.25;
+  return 0;
+}
+function detallePlazoRecaudo(ingreso) {
+  if (ingreso.tipo_recaudo === 'anticipo') return 'Anticipo sin factura';
+  const dias = diasRecaudoValidos(ingreso.dias_recaudo);
+  return dias === null ? 'Sin dato histórico' : `${dias} días · ${factorComisionRecaudo(ingreso) * 100}%`;
+}
+function getBaseComisionableOrden(orden, filtro, factor = () => 1) {
   let total = 0;
   for (const i of getIngresosOrden(orden)) {
-    if (!filtro || filtro(i)) total += getBaseComisionableIngreso(orden, i);
+    if (!filtro || filtro(i)) total += getBaseComisionableIngreso(orden, i) * factor(i);
   }
   return total;
+}
+function getComisionOrden(orden, filtro) {
+  if (!esOrdenComisionable(orden)) return 0;
+  return money(getBaseComisionableOrden(orden, filtro, factorComisionRecaudo) * getPctComision(orden.pct_dcto));
+}
+function getComisionIngreso(orden, ingreso) {
+  if (!orden || !esOrdenComisionable(orden)) return 0;
+  return getBaseComisionableIngreso(orden, ingreso) * getPctComision(orden.pct_dcto) * factorComisionRecaudo(ingreso);
 }
 function money(v) {
   return Math.round((parseFloat(v)||0));
@@ -557,7 +584,7 @@ function calcOrdenStats(orden) {
   const total_recaudado = recaudos.reduce((s,i) => s+(parseFloat(i.valor)||0), 0);
   const base_comisionable = getBaseComisionableOrden(orden);
   const pct_com = esOrdenComisionable(orden) ? getPctComision(orden.pct_dcto) : 0;
-  const comision_generada = money(base_comisionable * pct_com);
+  const comision_generada = getComisionOrden(orden);
   const comision_pagada = getPagosOrdenPeriodo(orden.numero_s);
   return {
     total_recaudado,
@@ -592,7 +619,7 @@ function calcAsesorStats(asesor) {
       return o && esOrdenComisionable(o) && DB.asesores.find(a => a.codigo===o.codigo_asesor && a.tipo==='directo');
     }).reduce((s,i) => s+(parseFloat(i.valor)||0), 0);
     const baseDirecto = DB.ordenes.filter(o => esOrdenComisionable(o) && DB.asesores.find(a => a.codigo===o.codigo_asesor && a.tipo==='directo'))
-      .reduce((s,o) => s+getBaseComisionableOrden(o), 0);
+      .reduce((s,o) => s+getBaseComisionableOrden(o, null, factorComisionRecaudo), 0);
     total_recaudado = totalDirecto;
     comision_generada = money(baseDirecto * 0.001);
   } else if (asesor.tipo!=='no_comision') {
@@ -956,17 +983,18 @@ function verDetalleOrden(ns){
 <div class="text-muted" style="font-size:0.78rem;margin-bottom:14px">Base comisionable: ${fmt.format(s.base_comisionable)} / ${fmt.format(o.valor_venta)}</div>
 ${s.recaudos.length>0?`
 <div class="section-label">DETALLE RECAUDOS</div>
-<table style="margin-bottom:14px">
-  <thead><tr><th>Fecha</th><th>Referencia</th><th style="text-align:right">Valor</th><th style="text-align:right">Comisión causada</th></tr></thead>
+<div class="table-wrap" style="margin-bottom:14px"><table>
+  <thead><tr><th>Fecha</th><th>Referencia</th><th>Plazo · % aplicado</th><th style="text-align:right">Valor</th><th style="text-align:right">Comisión causada</th></tr></thead>
   <tbody>${s.recaudos.map(r=>`<tr>
-    <td style="font-size:0.75rem">${fmtD(r.fecha)}</td><td>${r.referencia||'—'}</td>
+    <td style="font-size:0.75rem">${fmtD(r.fecha)}</td><td>${h(r.referencia||'—')}</td>
+    <td>${detallePlazoRecaudo(r)}</td>
     <td class="num text-success">${fmt.format(r.valor)}</td>
-    <td class="num" style="color:var(--sutrak-teal)">${fmt.format((parseFloat(r.valor)||0)*s.pct_comision)}</td>
+    <td class="num" style="color:var(--sutrak-teal)">${fmt.format(getComisionIngreso(o,r))}</td>
   </tr>`).join('')}</tbody>
-</table>`:'<div class="alert alert-warn">Sin recaudos registrados para esta S</div>'}
+</table></div>`:'<div class="alert alert-warn">Sin recaudos registrados para esta S</div>'}
 <div class="modal-footer">
   <button class="btn btn-ghost" onclick="closeModal()">Cerrar</button>
-  <button class="btn btn-teal" onclick="closeModal();navigate('ingresos');setTimeout(()=>{_preselS='${ns}';render()},80)">+ Registrar Recaudo</button>
+  <button class="btn btn-teal" onclick="modalNuevoIngreso('${h(ns)}')">+ Registrar Recaudo</button>
 </div>`);
 }
 
@@ -989,7 +1017,7 @@ function ingresos() {
 </div>
 <div class="card">
   <div class="card-title">📂 Cargar Recaudos desde Odoo (CSV)</div>
-  <div class="alert alert-info">💡 En Odoo: <strong>Contabilidad → Pagos → Exportar CSV</strong>. Columnas requeridas: <code>numero_s, fecha, valor, referencia</code></div>
+  <div class="alert alert-info">💡 En Odoo: <strong>Contabilidad → Pagos → Exportar CSV</strong>. Para pagos de factura, completa <code>dias_recaudo</code>. Para anticipos sin factura, indica <code>anticipo</code> en <code>tipo_recaudo</code>.</div>
   <div class="upload-zone" ondragover="event.preventDefault();this.classList.add('dragover')" ondragleave="this.classList.remove('dragover')"
     ondrop="event.preventDefault();this.classList.remove('dragover');handleDropIngresos(event)"
     onclick="document.getElementById('fi-odoo').click()">
@@ -1002,10 +1030,10 @@ function ingresos() {
 ${filtrados.length===0?`<div class="empty-state"><div class="icon">💳</div><p>No hay recaudos registrados aún.</p></div>`:`
 <div class="card" style="padding:0"><div class="table-wrap"><table>
   <thead><tr><th>Fecha</th><th>Período</th><th>S / Orden</th><th>Proyecto</th><th>Asesor</th>
-  <th style="text-align:right">Valor Recaudado</th><th style="text-align:right">Comisión Causada</th><th>Referencia</th><th></th></tr></thead>
+  <th style="text-align:right">Valor Recaudado</th><th>Plazo · % aplicado</th><th style="text-align:right">Comisión Causada</th><th>Referencia</th><th></th></tr></thead>
   <tbody>
   ${filtrados.map(i=>{const o=DB.ordenes.find(o2=>o2.numero_s===i.numero_s);const a=o?DB.asesores.find(a2=>a2.codigo===o.codigo_asesor):null;
-    const pct=o&&esOrdenComisionable(o)?getPctComision(o.pct_dcto):0;const base=o?getBaseComisionableIngreso(o,i):0;const com=base*pct;
+    const com=getComisionIngreso(o,i);
     return`<tr>
       <td style="font-size:0.76rem">${fmtD(i.fecha)}</td>
       <td><span class="chip">${getPeriodoLiquidacion(i.fecha)||'—'}</span></td>
@@ -1013,6 +1041,7 @@ ${filtrados.length===0?`<div class="empty-state"><div class="icon">💳</div><p>
       <td style="max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:0.8rem">${o?.nombre_proyecto||'—'}</td>
       <td style="font-size:0.78rem">${a?.nombre||'—'}</td>
       <td class="num text-success">${fmt.format(i.valor)}</td>
+      <td>${detallePlazoRecaudo(i)}</td>
       <td class="num" style="color:var(--sutrak-teal)">${fmt.format(com)}</td>
       <td class="text-muted" style="font-size:0.78rem">${i.referencia||'—'}</td>
       <td><button class="btn btn-danger btn-sm" onclick="eliminarIngreso('${i.id}')">🗑</button></td>
@@ -1295,7 +1324,7 @@ function exportarLiquidacion(){
   const sel=getPeriodoSeleccionado(periodos);
   let csv='LIQUIDACIÓN DE COMISIONES — SUTRAK S.A.S\n';
   csv+=`Período: ${sel} · ${getPeriodoLabel(sel)}\n\n`;
-  csv+='Asesor,Código,Tipo,N° Orden,Proyecto,Cliente,%Dcto,%Comisión,Recaudado,Com. Generada,Com. Pagada,Pendiente,Estado\n';
+  csv+='Asesor,Código,Tipo,N° Orden,Proyecto,Cliente,%Dcto,%Comisión base,Recaudado,Com. Generada,Com. Pagada,Pendiente,Estado\n';
   const ingP=DB.ingresos.filter(i=>getPeriodoLiquidacion(i.fecha)===sel);
   for(const a of DB.asesores.filter(a=>a.activo)){
     const ordenes=DB.ordenes.filter(o=>o.codigo_asesor===a.codigo);
@@ -1303,8 +1332,7 @@ function exportarLiquidacion(){
     else{for(const o of ordenes){
       const rec=ingP.filter(i=>i.numero_s===o.numero_s).reduce((s,i)=>s+(parseFloat(i.valor)||0),0);
       if(rec===0)continue;
-      const base=getBaseComisionableOrden(o,i=>getPeriodoLiquidacion(i.fecha)===sel);
-      const com=money(base*getPctComision(o.pct_dcto));
+      const com=getComisionOrden(o,i=>getPeriodoLiquidacion(i.fecha)===sel);
       const pag=getPagosOrdenPeriodo(o.numero_s,sel);
       const pend=pendienteComision(com,pag);
       csv+=`"${a.nombre}","${a.codigo}","Directo","${o.numero_s}","${o.nombre_proyecto}","${o.cliente||''}","${fmtP(o.pct_dcto)}","${fmtP(getPctComision(o.pct_dcto))}","${rec}","${com}","${pag}","${pend}","${pend<=0?'PAGADO':pag>0?'PARCIAL':'PENDIENTE'}"\n`;
@@ -1339,7 +1367,7 @@ function importar(){
   </div>
   <div class="card">
     <div class="card-title">💳 Importar Ingresos / Recaudos</div>
-    <div class="alert alert-info">En Odoo: <strong>Contabilidad → Pagos recibidos → Exportar</strong><br>Columnas: <code>numero_s · fecha · valor · referencia</code></div>
+    <div class="alert alert-info">En Odoo: <strong>Contabilidad → Pagos recibidos → Exportar</strong><br>Columnas: <code>numero_s · fecha · valor · referencia · tipo_recaudo · dias_recaudo</code>. Indica <code>anticipo</code> para anticipos sin factura.</div>
     <div class="upload-zone" ondragover="event.preventDefault();this.classList.add('dragover')" ondragleave="this.classList.remove('dragover')"
       ondrop="event.preventDefault();this.classList.remove('dragover');handleDropIngresos(event)"
       onclick="document.getElementById('fi-odoo2').click()">
@@ -1459,7 +1487,7 @@ function descargarPlantillaOrdenes(){
   const b=new Blob([csv],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='plantilla_ordenes_odoo.csv';a.click();
 }
 function descargarPlantillaIngresos(){
-  const csv='numero_s,fecha,valor,referencia\nS05309,2026-03-25,30000000,ANTICIPO\nS05309,2026-04-10,37625551,FE14212\n';
+  const csv='numero_s,fecha,valor,referencia,tipo_recaudo,dias_recaudo\nS05309,2026-03-25,30000000,ANTICIPO,anticipo,\nS05309,2026-04-10,37625551,FE14212,factura,35\n';
   const b=new Blob([csv],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='plantilla_recaudos_odoo.csv';a.click();
 }
 function descargarPlantillaPagos(){
@@ -1590,14 +1618,13 @@ function calcAsesorStatsPer(asesor, per) {
       return o&&esOrdenComisionable(o)&&DB.asesores.find(function(a){return a.codigo===o.codigo_asesor&&a.tipo==='directo';});
     }).reduce(function(s,i){return s+(parseFloat(i.valor)||0);},0);
     var bd=DB.ordenes.filter(function(o){return esOrdenComisionable(o)&&DB.asesores.find(function(a){return a.codigo===o.codigo_asesor&&a.tipo==='directo';});})
-      .reduce(function(s,o){return s+getBaseComisionableOrden(o,function(i){return getPeriodoLiquidacion(i.fecha)===per;});},0);
+      .reduce(function(s,o){return s+getBaseComisionableOrden(o,function(i){return !per||getPeriodoLiquidacion(i.fecha)===per;},factorComisionRecaudo);},0);
     tr=td; cg=money(bd*0.001);
   } else if(asesor.tipo!=='no_comision') {
     for(var i=0;i<ords.length;i++){
       var o=ords[i];
       var r=ing.filter(function(x){return x.numero_s===o.numero_s;}).reduce(function(s,x){return s+(parseFloat(x.valor)||0);},0);
-      var b=getBaseComisionableOrden(o,function(x){return getPeriodoLiquidacion(x.fecha)===per;});
-      tr+=r; cg+=money(b*getPctComision(o.pct_dcto));
+      tr+=r; cg+=getComisionOrden(o,function(x){return !per||getPeriodoLiquidacion(x.fecha)===per;});
     }
   }
   var cp=getPagosAplicadosAsesorPeriodo(asesor,per);
@@ -1615,7 +1642,7 @@ function liquidacion() {
     return o&&esOrdenComisionable(o)&&DB.asesores.find(function(a){return a.codigo===o.codigo_asesor&&a.tipo==='directo';});
   }).reduce(function(s,i){return s+(parseFloat(i.valor)||0);},0);
   var tBaseD=DB.ordenes.filter(function(o){return esOrdenComisionable(o)&&DB.asesores.find(function(a){return a.codigo===o.codigo_asesor&&a.tipo==='directo';});})
-    .reduce(function(s,o){return s+getBaseComisionableOrden(o,function(i){return getPeriodoLiquidacion(i.fecha)===sel;});},0);
+    .reduce(function(s,o){return s+getBaseComisionableOrden(o,function(i){return getPeriodoLiquidacion(i.fecha)===sel;},factorComisionRecaudo);},0);
   var tG=0,tP=0;
   DB.asesores.filter(function(a){return a.activo;}).forEach(function(a){
     var s=calcAsesorStatsPer(a,sel); tG+=s.comision_generada; tP+=s.comision_pagada;
@@ -1627,7 +1654,7 @@ function liquidacion() {
     if(s.total_recaudado===0&&s.comision_pagada===0) return '';
     var inner='';
     if(a.tipo==='soporte'){
-      inner='<table><thead><tr><th>Base</th><th style="text-align:right">Recaudado Equipo</th><th style="text-align:right">Base Comisionable</th><th>%</th><th style="text-align:right">Comisión</th></tr></thead>'
+      inner='<table><thead><tr><th>Base</th><th style="text-align:right">Recaudado Equipo</th><th style="text-align:right">Base ajustada por plazo</th><th>%</th><th style="text-align:right">Comisión</th></tr></thead>'
         +'<tbody><tr><td>Todos los asesores directos</td><td class="num">'+fmt.format(tRecD)+'</td>'
         +'<td class="num">'+fmt.format(tBaseD)+'</td>'
         +'<td class="center">0.10%</td><td class="num" style="color:var(--sutrak-teal)">'+fmt.format(s.comision_generada)+'</td>'
@@ -1638,8 +1665,7 @@ function liquidacion() {
       var fls=s.ordenes.map(function(o){
         var rO=ingP.filter(function(i){return i.numero_s===o.numero_s;}).reduce(function(s2,i){return s2+(parseFloat(i.valor)||0);},0);
         if(rO===0) return '';
-        var baseO=getBaseComisionableOrden(o,function(i){return getPeriodoLiquidacion(i.fecha)===sel;});
-        var cG=money(baseO*getPctComision(o.pct_dcto));
+        var cG=getComisionOrden(o,function(i){return getPeriodoLiquidacion(i.fecha)===sel;});
         var cPDirect=getPagosOrdenPeriodo(o.numero_s,sel);
         var cubiertoGlobal=Math.min(globalRest,Math.max(0,cG-cPDirect));
         globalRest-=cubiertoGlobal;
@@ -1656,7 +1682,7 @@ function liquidacion() {
           +'<td class="num" style="font-weight:700;color:'+(cPd>0?'var(--danger)':'var(--success)')+'">'+fmt.format(cPd)+'</td>'
           +'<td>'+statusCom(cP,cG)+'</td></tr>';
       }).join('');
-      inner='<div class="table-wrap"><table><thead><tr><th>S</th><th>Proyecto</th><th>Cliente</th><th>%Dcto</th><th>%Com</th>'
+      inner='<div class="table-wrap"><table><thead><tr><th>S</th><th>Proyecto</th><th>Cliente</th><th>%Dcto</th><th>%Com. base</th>'
         +'<th style="text-align:right">Recaudado</th><th style="text-align:right">Com.Gen.</th>'
         +'<th style="text-align:right">Pendiente</th><th>Estado</th></tr></thead>'
         +'<tbody>'+fls+'</tbody>'
@@ -1728,8 +1754,7 @@ function buildPagosCierreAsesor(a, sel, fecha) {
       var o=ords[oi];
       var rP=ingP.filter(function(i){return i.numero_s===o.numero_s;}).reduce(function(s,i){return s+(parseFloat(i.valor)||0);},0);
       if(rP===0) continue;
-      var baseP=getBaseComisionableOrden(o,function(i){return getPeriodoLiquidacion(i.fecha)===sel;});
-      var cG=money(baseP*getPctComision(o.pct_dcto));
+      var cG=getComisionOrden(o,function(i){return getPeriodoLiquidacion(i.fecha)===sel;});
       var cPDirect=getPagosOrdenPeriodo(o.numero_s,sel);
       var cubiertoGlobal=Math.min(globalRest,Math.max(0,cG-cPDirect));
       globalRest-=cubiertoGlobal;
@@ -1990,6 +2015,45 @@ function verHistorialProyeccion(ns){
   }).join(''):'<div class="empty-state"><p>Sin modificaciones registradas.</p></div>')+'<div class="modal-footer"><button class="btn btn-ghost" onclick="abrirProyeccionOrden(\''+h(ns)+'\')">Volver</button></div>');
 }
 
+function camposPlazoRecaudo(prefijo) {
+  return `<div style="grid-column:1/-1">
+    <label for="${prefijo}-anticipo" style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+      <input id="${prefijo}-anticipo" type="checkbox" onchange="actualizarPlazoRecaudo('${prefijo}')">
+      Anticipo sin factura
+    </label>
+    <div id="${prefijo}-plazo">
+      <div class="form-group">
+        <label for="${prefijo}-dias">Días desde la factura hasta el recaudo</label>
+        <input id="${prefijo}-dias" type="number" inputmode="numeric" min="0" step="1" required
+          aria-describedby="${prefijo}-factor" oninput="actualizarPlazoRecaudo('${prefijo}')">
+      </div>
+    </div>
+    <output id="${prefijo}-factor" class="text-muted" aria-live="polite"></output>
+  </div>`;
+}
+function actualizarPlazoRecaudo(prefijo) {
+  const anticipo = document.getElementById(prefijo+'-anticipo').checked;
+  const input = document.getElementById(prefijo+'-dias');
+  document.getElementById(prefijo+'-plazo').hidden = anticipo;
+  input.disabled = anticipo;
+  const dias = diasRecaudoValidos(input.value);
+  const factor = factorComisionRecaudo({dias_recaudo:dias});
+  document.getElementById(prefijo+'-factor').textContent = anticipo || dias !== null
+    ? 'Comisión aplicable al recaudo: '+(anticipo ? 100 : factor * 100)+'%'
+    : '';
+}
+function datosPlazoRecaudo(tipo, valor) {
+  const dias = diasRecaudoValidos(valor);
+  if (tipo === 'anticipo') return {tipo_recaudo:'anticipo', dias_recaudo:null};
+  if ((!tipo || tipo === 'factura') && dias !== null) return {tipo_recaudo:'factura', dias_recaudo:dias};
+  return null;
+}
+function leerPlazoRecaudo(prefijo) {
+  const anticipo = document.getElementById(prefijo+'-anticipo').checked;
+  const plazo = datosPlazoRecaudo(anticipo ? 'anticipo' : 'factura', document.getElementById(prefijo+'-dias').value);
+  if (!plazo) toast('Ingresa los días de recaudo como número entero, desde 0, o marca Anticipo sin factura.','err');
+  return plazo;
+}
 function modalConvertirProyeccion(id){
   var p=DB.proyecciones_pagos.find(function(x){return x.id===id;}),o=p&&DB.ordenes.find(function(x){return x.numero_s===p.numero_s;});if(!p||!o)return;
   window._proyConvertId=id;
@@ -1998,6 +2062,7 @@ function modalConvertirProyeccion(id){
     +'<div class="form-grid"><div class="form-group"><label>Fecha real del recaudo</label><input id="fc-fecha" type="date" value="'+new Date().toISOString().slice(0,10)+'"></div>'
     +'<div class="form-group"><label>Valor realmente recibido</label><input id="fc-valor" type="number" min="0" value="'+Math.round(valorProyectado)+'" oninput="actualizarConversionPreview()"></div>'
     +'<div class="form-group" style="grid-column:1/-1"><label>Referencia / comprobante</label><input id="fc-ref" placeholder="ANTICIPO / FE / RC"></div>'
+    +camposPlazoRecaudo('fc')
     +'<div class="form-group" style="grid-column:1/-1"><label>Nueva fecha para el saldo (si el recaudo es parcial)</label><input id="fc-saldo-fecha" type="date"></div>'
     +'<div class="form-group" style="grid-column:1/-1"><label>Observación</label><input id="fc-motivo" placeholder="Pago parcial, pago anticipado, reprogramación..."></div></div>'
     +'<div id="fc-preview" class="alert alert-warn" style="margin-top:12px"></div><div class="modal-footer"><button class="btn btn-ghost" onclick="abrirProyeccionOrden(\''+h(p.numero_s)+'\')">Cancelar</button><button class="btn btn-success" onclick="convertirProyeccion()">Crear recaudo</button></div>');
@@ -2017,7 +2082,8 @@ async function convertirProyeccion(){
   if(recaudado+otros+real>money(getValorConIva(o))+1){toast('El recaudo y las demás proyecciones superarían el total de la orden con IVA','err');return;}
   var saldo=Math.max(0,getValorProyectado(p)-real);
   if(saldo>1&&!saldoFecha){toast('Ingresa la nueva fecha estimada para el saldo','err');return;}
-  var antes=Object.assign({},p),ing={id:uid(),numero_s:o.numero_s,fecha:fecha,valor:real,referencia:ref||'Conversión de proyección',notas:motivo,proyeccion_id:p.id};
+  var plazo=leerPlazoRecaudo('fc');if(!plazo)return;
+  var antes=Object.assign({},p),ing={id:uid(),numero_s:o.numero_s,fecha:fecha,valor:real,referencia:ref||'Conversión de proyección',notas:motivo,proyeccion_id:p.id,...plazo};
   var nueva=null;
   if(saldo>1){
     var baseSaldo=saldo/(1+IVA_RATE);
@@ -2112,6 +2178,7 @@ function modalNuevoIngreso(ns_ini){
     +DB.ordenes.map(function(o){return '<option value="'+h(o.numero_s)+'"'+(o.numero_s===ns?' selected':'')+'>'+h(o.numero_s)+' · '+h(o.nombre_proyecto)+'</option>';}).join('')+'</select></div>'
     +'<div id="f-iproy-wrap" style="grid-column:1/-1"></div><div class="form-group"><label>Fecha real del recaudo</label><input id="f-ifecha" type="date" value="'+new Date().toISOString().slice(0,10)+'"></div>'
     +'<div class="form-group"><label>Valor recaudado</label><input id="f-ivalor" type="number" min="0" placeholder="0"></div><div class="form-group"><label>Referencia / comprobante</label><input id="f-iref" placeholder="ANTICIPO / FE / RC"></div>'
+    +camposPlazoRecaudo('fi')
     +'<div class="form-group"><label>Nueva fecha del saldo parcial</label><input id="f-isaldo-fecha" type="date"></div><div class="form-group" style="grid-column:1/-1"><label>Notas</label><input id="f-inotas" placeholder="Observaciones..."></div></div>'
     +'<div class="modal-footer"><button class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button class="btn btn-primary" onclick="guardarIngreso()">Registrar</button></div>');
   setTimeout(actualizarProyeccionesRecaudo,0);
@@ -2140,7 +2207,8 @@ async function guardarIngreso(){
     if(totalRecaudadoOrdenBruto(ns)+otros+v>money(getValorConIva(o))+1){toast('El recaudo y las demás proyecciones superarían el total de la orden con IVA','err');return;}
     if(v<getValorProyectado(p)-1&&!saldoFecha){toast('Ingresa la nueva fecha estimada para el saldo parcial','err');return;}
   }else if(totalRecaudadoOrdenBruto(ns)+v>money(getValorConIva(o))+1){toast('El recaudo supera el saldo disponible de la orden','err');return;}
-  var obj={id:uid(),numero_s:ns,fecha:f,valor:v,referencia:document.getElementById('f-iref').value.trim(),notas:notas,proyeccion_id:p?p.id:''};
+  var plazo=leerPlazoRecaudo('fi');if(!plazo)return;
+  var obj={id:uid(),numero_s:ns,fecha:f,valor:v,referencia:document.getElementById('f-iref').value.trim(),notas:notas,proyeccion_id:p?p.id:'',...plazo};
   var per=getPeriodoLiquidacion(f),nueva=null,antes=p?Object.assign({},p):null;
   if(p&&v<getValorProyectado(p)-1){
     var saldo=money(getValorProyectado(p)-v),baseSaldo=saldo/(1+IVA_RATE);
@@ -2158,25 +2226,28 @@ async function guardarIngreso(){
 async function parseCSVIngresos(text){
   var lines=text.trim().split('\n');if(lines.length<2){toast('Archivo vacío','err');return;}
   var hdrs=lines[0].split(/[,;]/).map(function(x){return x.trim().toLowerCase().replace(/\s+/g,'_').replace(/['"]/g,'');});
-  var rows=[],errors=0,reservados=new Set();
+  var rows=[],errors=0,erroresPlazo=0,reservados=new Set();
   for(var li=1;li<lines.length;li++){
     var cols=splitCSV(lines[li]),row={};hdrs.forEach(function(k,j){row[k]=(cols[j]||'').replace(/['"]/g,'').trim();});
     var ns=(row.numero_s||row.s||row.orden||'').toUpperCase(),valor=parseFloat((row.valor||row.value||'0').replace(/[,$ ]/g,'')),orden=DB.ordenes.find(function(o){return o.numero_s===ns;});
     if(!orden||!valor){errors++;continue;}
+    var plazo=datosPlazoRecaudo((row.tipo_recaudo||'').toLowerCase(),row.dias_recaudo);
+    if(!plazo){erroresPlazo++;continue;}
     var pendientes=pagosProyectadosOrden(ns,true).filter(function(p){return !reservados.has(p.id);});
     var proy=pendientes.find(function(p){return Math.abs(getValorProyectado(p)-valor)<=1;});
     if(pendientes.length&&!proy){errors++;continue;}
     if(proy)reservados.add(proy.id);
-    rows.push({ingreso:{id:uid(),numero_s:ns,fecha:parseFecha(row.fecha||row.date||''),valor:valor,referencia:row.referencia||row.ref||row.name||'Importado desde CSV',notas:'Importado y conciliado con proyección',proyeccion_id:proy?proy.id:''},proyeccion:proy});
+    rows.push({ingreso:{id:uid(),numero_s:ns,fecha:parseFecha(row.fecha||row.date||''),valor:valor,referencia:row.referencia||row.ref||row.name||'Importado desde CSV',notas:'Importado y conciliado con proyección',proyeccion_id:proy?proy.id:'',...plazo},proyeccion:proy});
   }
-  if(!rows.length){toast('No se importaron recaudos. Los valores con proyección deben coincidir con una cuota; registra manualmente los pagos parciales.','err');return;}
+  var avisoPlazo=erroresPlazo?' · '+erroresPlazo+' sin días válidos o tipo de recaudo válido':'';
+  if(!rows.length){toast('No se importaron recaudos'+avisoPlazo+(errors?' · '+errors+' con orden, valor o cuota por revisar':''),'err');return;}
   var ok=await runCloudAction('Importando y conciliando recaudos...',async function(){
     rows.forEach(function(r){
       DB.ingresos.push(r.ingreso);
       if(r.proyeccion){var antes=Object.assign({},r.proyeccion);r.proyeccion.estado='convertido';r.proyeccion.ingreso_id=r.ingreso.id;r.proyeccion.fecha_real=r.ingreso.fecha;r.proyeccion.valor_real=r.ingreso.valor;r.proyeccion.actualizado_en=new Date().toISOString();addHistorialProyeccion(r.proyeccion,'conversion_recaudo',antes,'Recaudo importado desde CSV',{fecha_real:r.ingreso.fecha,valor_real:r.ingreso.valor,ingreso_id:r.ingreso.id});}
     });
   });
-  if(ok){render();toast(rows.length+' recaudo(s) importados y conciliados'+(errors?' · '+errors+' requieren revisión manual':''),errors?'warn':'ok');}
+  if(ok){render();toast(rows.length+' recaudo(s) importados y conciliados'+(errors?' · '+errors+' requieren revisión manual':'')+avisoPlazo,errors||erroresPlazo?'warn':'ok');}
 }
 
 function asesoresParaFlujo(){
